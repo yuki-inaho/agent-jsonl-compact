@@ -10,6 +10,10 @@
 
 - OpenCode v2.2.5のセッションエクスポートJSONを `view` と `search` で読めるようにしました。user/assistantの発言、ツールの呼出しと結果、原文のバイト位置、固定ファイルのpage cursorに対応します。入力上限は128 MiBです。DBの直接読取り、エクスポートの自動探索、旧抽出、append cursorは対象外で、Desktop出力は未検証です。
 
+### セキュリティ
+
+- `serde_json` を 1.0.157 に更新し、RUSTSEC-2026-0649、RUSTSEC-2026-0650、RUSTSEC-2026-0659 に対応しました。
+
 ## 0.5.1 — 2026-10-28
 
 ### 変更
