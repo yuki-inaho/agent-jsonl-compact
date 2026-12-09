@@ -98,4 +98,6 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+          # Preserve manually edited notes when rerunning the publish job.
+          append_body: true
           prerelease: ${{ contains(github.ref_name, '-') }}

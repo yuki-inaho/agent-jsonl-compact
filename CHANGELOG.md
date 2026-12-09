@@ -10,6 +10,10 @@ All notable changes to `agent-jsonl-compact` are recorded here.
 
 - Read OpenCode v2.2.5 session export JSON with `view` and `search`, including user/assistant messages, tool calls and results, original byte positions, and fixed-file page cursors. The input is capped at 128 MiB; database reads, automatic export discovery, legacy extraction, and append cursors are not supported. Desktop exports have not been tested.
 
+### Security
+
+- Update `serde_json` to 1.0.157 to address RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659.
+
 ## 0.5.1 — 2026-10-28
 
 ### Changed

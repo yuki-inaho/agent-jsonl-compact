@@ -58,6 +58,7 @@ can write Release assets.
 
 Tags such as `vX.Y.Z-rc.N` publish prereleases and do not become the latest stable release.
 Use `gh release edit vX.Y.Z --notes-file <file>` to replace generated notes with CHANGELOG content when needed.
+Rerunning the publish job for the same tag keeps the existing notes and appends a generated block.
 Include breaking changes, migration steps, supported targets, and the lack of macOS notarization.
 
 ## Verify published assets
