@@ -1362,3 +1362,107 @@ fn t_skip_uninspected_reads_message_after_oversized_element() {
     assert_eq!(texts, vec!["before", "after the oversized element"]);
     assert!(meta["append_cursor"].as_str().is_none());
 }
+
+#[test]
+fn base64_export_data_url_part_is_omitted_not_uninspected() {
+    let sandbox = Sandbox::new();
+    let payload = "iVBORw0KGgo".repeat(900);
+    let body = export_text(
+        vec![
+            assistant(
+                "m1",
+                vec![
+                    text_part("see the attached chart"),
+                    json!({"type": "file", "mime": "image/png",
+                        "url": format!("data:image/png;base64,{payload}")}),
+                ],
+                1_700_000_000_000,
+            ),
+            user("m2", "AFTEREXPORT what does it show", 1_700_000_001_000),
+        ],
+        "ses_b64",
+        true,
+    );
+    let path = write(&sandbox, "b64.json", &body);
+    let out = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            &path,
+            "--format",
+            "opencode",
+            "--max-record-bytes",
+            "4096",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let meta = out.metadata();
+    assert_eq!(
+        count_field(&meta, &["counts", "uninspected"], "records"),
+        0,
+        "{meta:#?}"
+    );
+    assert_eq!(
+        count_field(&meta, &["counts", "base64_omitted"], "values"),
+        1
+    );
+    let texts: Vec<String> = out
+        .events()
+        .iter()
+        .map(|e| ev_text(e).to_string())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t == "see the attached chart"),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t == "AFTEREXPORT what does it show"),
+        "{texts:?}"
+    );
+
+    // Page cursors validate the element after the omitted payload with the same limit.
+    let first = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            &path,
+            "--format",
+            "opencode",
+            "--max-record-bytes",
+            "4096",
+            "--limit",
+            "1",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let cursor = cursor_of(&first);
+    let rest = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            &path,
+            "--max-record-bytes",
+            "4096",
+            "--cursor",
+            &cursor,
+            "--output",
+            "jsonl",
+        ],
+    );
+    let rest_texts: Vec<String> = rest
+        .events()
+        .iter()
+        .map(|e| ev_text(e).to_string())
+        .collect();
+    assert!(
+        rest_texts
+            .iter()
+            .any(|t| t == "AFTEREXPORT what does it show"),
+        "{rest:#?}"
+    );
+}

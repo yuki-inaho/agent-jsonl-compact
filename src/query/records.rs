@@ -69,6 +69,14 @@ impl RecordReader {
         }
     }
 
+    /// Base64 payloads removed while reading (ADR 0009).
+    pub fn base64_omitted(&self) -> crate::query::strip::Omitted {
+        match self {
+            RecordReader::Jsonl(reader) => reader.base64_omitted(),
+            RecordReader::Export(reader) => reader.base64_omitted(),
+        }
+    }
+
     pub fn line_count(&self) -> u64 {
         match self {
             RecordReader::Jsonl(reader) => reader.line_count(),

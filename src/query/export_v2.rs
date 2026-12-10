@@ -225,6 +225,18 @@ pub fn probe(path: &Path) -> Result<Probe, ExportError> {
     }
 }
 
+/// The bytes of one export element that are kept for parsing: base64 payloads are removed
+/// (ADR 0009). When the removal conflicts (a value looked like base64 and was not), the
+/// original bytes are kept whole and nothing counts as omitted.
+pub fn retained_element(bytes: &[u8]) -> (Vec<u8>, crate::query::strip::Omitted) {
+    let (stripped, omitted, conflict) = crate::query::strip::strip(bytes);
+    if conflict {
+        (bytes.to_vec(), crate::query::strip::Omitted::default())
+    } else {
+        (stripped, omitted)
+    }
+}
+
 /// Bounded reader over the export's message elements.
 pub struct ExportReader {
     path: PathBuf,
@@ -233,6 +245,7 @@ pub struct ExportReader {
     complete_end: u64,
     max_record_bytes: u64,
     yielded: u64,
+    base64_omitted: crate::query::strip::Omitted,
 }
 
 impl ExportReader {
@@ -245,6 +258,7 @@ impl ExportReader {
             complete_end: 0,
             max_record_bytes: max_record_bytes.max(1),
             yielded: 0,
+            base64_omitted: crate::query::strip::Omitted::default(),
             doc,
         })
     }
@@ -269,6 +283,11 @@ impl ExportReader {
 
     pub fn read_stream_bytes(&self) -> u64 {
         self.doc.read_bytes
+    }
+
+    /// Base64 payloads removed from the elements yielded so far.
+    pub fn base64_omitted(&self) -> crate::query::strip::Omitted {
+        self.base64_omitted
     }
 
     pub fn line_count(&self) -> u64 {
@@ -296,11 +315,12 @@ impl ExportReader {
             self.complete_end = span.byte_end;
             self.yielded += 1;
             let record = span.record_span();
-            let size = span.byte_end.saturating_sub(span.byte_start);
-            let item = if size > self.max_record_bytes {
+            let (bytes, omitted) =
+                retained_element(self.doc.span_bytes(&record).unwrap_or_default());
+            let item = if bytes.len() as u64 > self.max_record_bytes {
                 LineItem::Uninspected { span: record }
             } else {
-                let bytes = self.doc.span_bytes(&record).unwrap_or_default().to_vec();
+                self.base64_omitted.add(omitted);
                 LineItem::Line {
                     span: record,
                     bytes,
