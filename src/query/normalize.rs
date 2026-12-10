@@ -887,6 +887,7 @@ fn claude_block_draft(
     index: usize,
     item: &Map<String, Value>,
     origin: Origin,
+    injected: bool,
 ) -> Option<Draft> {
     let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
     let mut draft = tmp();
@@ -895,8 +896,9 @@ fn claude_block_draft(
     draft.origin = origin;
     match item_type {
         "text" => {
-            // Framework-injected text is private; a plain text block follows the record role.
-            draft.kind = if origin == Origin::Framework {
+            // Text on an `isMeta` row is a private framework injection. Any other text block
+            // follows the record role, whatever provenance label it carries.
+            draft.kind = if injected {
                 Kind::Injected
             } else if role == Role::User {
                 Kind::User
@@ -999,6 +1001,7 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
                     index,
                     item_object,
                     Origin::Framework,
+                    true,
                 ) {
                     out.push(draft);
                 }
@@ -1056,6 +1059,7 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
                             index,
                             item_object,
                             origin,
+                            false,
                         ) {
                             out.push(draft);
                         }
@@ -1506,6 +1510,19 @@ mod tests {
             assert_eq!(events[0].origin, Origin::Framework, "{kind}");
             assert!(!events[0].is_private(), "{kind}");
         }
+    }
+
+    #[test]
+    fn claude_framework_origin_array_text_stays_visible_user() {
+        let events = claude_user_origin(
+            Some(serde_json::json!({"kind": "task-notification"})),
+            serde_json::json!([{"type": "text", "text": "background task finished"}]),
+        );
+        assert_eq!(events.len(), 1);
+        // `origin.kind` relabels provenance only; it must not hide the text like `isMeta`.
+        assert_eq!(events[0].kind, Kind::User);
+        assert_eq!(events[0].origin, Origin::Framework);
+        assert!(!events[0].is_private());
     }
 
     #[test]
