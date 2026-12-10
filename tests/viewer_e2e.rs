@@ -286,6 +286,65 @@ fn d4_sessions_reads_claude_cwd_after_session_id_only_first_row() {
     assert_eq!(sessions[0]["cwd"].as_str(), Some("/repoC"));
 }
 
+#[test]
+fn d4_sessions_scan_caps_are_explicit_options() {
+    // Large Claude Code transcripts exceed the default per-file / total scan caps; only an
+    // explicit option raises them, and a lowered cap is reported, not silently ignored.
+    let sandbox = Sandbox::new();
+    let (_, claude_root) = roots(&sandbox);
+    let project = Path::new(&claude_root).join("-repoD");
+    fs::create_dir_all(&project).unwrap();
+    let mut user = claude_user("claude-d", "u1", "question", "2026-10-01T00:00:01Z");
+    user["cwd"] = json!("/repoD");
+    let body = line(&user);
+    assert!(body.len() > 100 && body.len() < 100_000);
+    fs::write(project.join("claude-d.jsonl"), body).unwrap();
+
+    let sessions = |extra: &[&str]| {
+        let mut args = vec![
+            "sessions",
+            "--root",
+            &claude_root,
+            "--provider",
+            "claude_code",
+            "--cwd",
+            "/repoD",
+            "--output",
+            "jsonl",
+        ];
+        args.extend_from_slice(extra);
+        let out = run(&sandbox, &args);
+        if out.code == 2 {
+            return (out.code, 0, "usage_error".to_string(), None);
+        }
+        let rows = out.jsonl();
+        let found = rows
+            .iter()
+            .filter(|row| row.get("record_type").and_then(Value::as_str) == Some("session"))
+            .count();
+        let meta = out.metadata();
+        (
+            out.code,
+            found,
+            status(&meta).to_string(),
+            meta["scan"]["limit_reason"].as_str().map(str::to_string),
+        )
+    };
+
+    let (_, found, state, _) = sessions(&[]);
+    assert_eq!((found, state.as_str()), (1, "ok"));
+    let (_, found, state, reason) = sessions(&["--max-scan-file-bytes", "100"]);
+    assert_eq!((found, state.as_str()), (0, "partial"));
+    assert_eq!(reason.as_deref(), Some("scan_file_bytes"));
+    let (_, found, state, _) = sessions(&["--max-scan-file-bytes", "100000"]);
+    assert_eq!((found, state.as_str()), (1, "ok"));
+    let (_, found, state, reason) = sessions(&["--max-scan-bytes", "100"]);
+    assert_eq!((found, state.as_str()), (0, "partial"));
+    assert_eq!(reason.as_deref(), Some("scan_bytes"));
+    let (code, _, _, _) = sessions(&["--max-scan-file-bytes", "0"]);
+    assert_eq!(code, 2, "a zero cap is an argument error");
+}
+
 /// A prompt typed while Claude Code is still working leaves three rows: an `enqueue`, a
 /// `remove` absorbed into the running turn, and a `queued_command` attachment.
 fn claude_mid_turn_prompt_rows(session: &str, text: &str) -> Vec<Value> {

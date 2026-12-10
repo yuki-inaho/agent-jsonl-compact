@@ -269,6 +269,14 @@ pub struct SessionsArgs {
     #[arg(long = "scan-limit", default_value_t = 10000)]
     pub scan_limit: usize,
 
+    /// 1ファイルの読取り上限byte。既定64 MiB。超えるファイルは読まずpartialにします。
+    #[arg(long = "max-scan-file-bytes", value_parser = clap::value_parser!(u64).range(1..))]
+    pub max_scan_file_bytes: Option<u64>,
+
+    /// provider毎の探索全体の読取り上限byte。既定256 MiB。超えると探索を止めpartialにします。
+    #[arg(long = "max-scan-bytes", value_parser = clap::value_parser!(u64).range(1..))]
+    pub max_scan_bytes: Option<u64>,
+
     /// 出力表現。text(既定)またはjsonl。
     #[arg(long = "output", value_enum, default_value = "text")]
     pub output: QueryOutput,

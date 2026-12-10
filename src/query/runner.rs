@@ -2155,11 +2155,17 @@ fn resolve_input(shared: &Shared) -> Result<Option<PathBuf>, Prepared> {
             "OpenCode run logs need an explicit --root (no guessed database path)",
         ));
     }
-    let (candidates, report) =
-        match crate::query::sessions::scan(&roots, provider, None, false, 10_000) {
-            Ok(result) => result,
-            Err(err) => return Err(failure("session_ambiguous", &err.to_string())),
-        };
+    let (candidates, report) = match crate::query::sessions::scan(
+        &roots,
+        provider,
+        None,
+        false,
+        10_000,
+        crate::query::sessions::ScanCaps::default(),
+    ) {
+        Ok(result) => result,
+        Err(err) => return Err(failure("session_ambiguous", &err.to_string())),
+    };
     if report.partial
         || report.scan_limit_reached
         || report.files_unreadable > 0
@@ -2300,6 +2306,11 @@ fn prepare_sessions(args: &SessionsArgs) -> Prepared {
         args.root.clone()
     };
 
+    let defaults = crate::query::sessions::ScanCaps::default();
+    let caps = crate::query::sessions::ScanCaps {
+        max_file_bytes: args.max_scan_file_bytes.unwrap_or(defaults.max_file_bytes),
+        max_total_bytes: args.max_scan_bytes.unwrap_or(defaults.max_total_bytes),
+    };
     let mut candidates = Vec::new();
     let mut reports = Vec::new();
     for provider in &providers {
@@ -2309,6 +2320,7 @@ fn prepare_sessions(args: &SessionsArgs) -> Prepared {
             args.cwd.as_deref(),
             args.cwd_children,
             args.scan_limit,
+            caps,
         ) {
             Ok((found, report)) => {
                 // Preserve the listing contract: any duplicate id in a complete scan is an
@@ -2364,6 +2376,8 @@ fn prepare_sessions(args: &SessionsArgs) -> Prepared {
             "roots": roots.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "files_scanned": reports.iter().map(|r| r.files_scanned).sum::<u64>(),
             "scan_limit": args.scan_limit,
+            "max_scan_file_bytes": caps.max_file_bytes,
+            "max_scan_bytes": caps.max_total_bytes,
             "scan_limit_reached": reports.iter().any(|r| r.scan_limit_reached),
             "entries_visited": reports.iter().map(|r| r.entries_visited).sum::<u64>(),
             "scan_bytes": reports.iter().map(|r| r.scan_bytes).sum::<u64>(),

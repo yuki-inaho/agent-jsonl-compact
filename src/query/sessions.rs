@@ -15,6 +15,23 @@ pub const MAX_SCAN_ENTRIES: u64 = 200_000;
 pub const MAX_SCAN_DEPTH: usize = 32;
 pub const MAX_SCAN_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_SCAN_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Read budgets for one `scan`. The defaults are the documented limits; only an explicit
+/// `sessions --max-scan-file-bytes` / `--max-scan-bytes` changes them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScanCaps {
+    pub max_file_bytes: u64,
+    pub max_total_bytes: u64,
+}
+
+impl Default for ScanCaps {
+    fn default() -> Self {
+        Self {
+            max_file_bytes: MAX_SCAN_FILE_BYTES,
+            max_total_bytes: MAX_SCAN_BYTES,
+        }
+    }
+}
 pub const MAX_SCAN_SECONDS: u64 = 30;
 
 #[derive(Debug, Clone)]
@@ -178,6 +195,7 @@ pub fn scan(
     cwd: Option<&str>,
     cwd_children: bool,
     scan_limit: usize,
+    caps: ScanCaps,
 ) -> Result<(Vec<SessionCandidate>, ScanReport)> {
     let mut report = ScanReport {
         roots: roots.to_vec(),
@@ -229,11 +247,11 @@ pub fn scan(
                     continue;
                 }
             };
-            if file_len > MAX_SCAN_FILE_BYTES {
+            if file_len > caps.max_file_bytes {
                 mark_incomplete(&mut report, "scan_file_bytes");
                 continue;
             }
-            if report.scan_bytes.saturating_add(file_len) > MAX_SCAN_BYTES {
+            if report.scan_bytes.saturating_add(file_len) > caps.max_total_bytes {
                 mark_incomplete(&mut report, "scan_bytes");
                 break;
             }
@@ -345,14 +363,30 @@ mod tests {
     fn declared_roots_that_cannot_be_scanned_are_incomplete() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing");
-        let (_, report) = scan(&[missing], Provider::Codex, None, false, 10).unwrap();
+        let (_, report) = scan(
+            &[missing],
+            Provider::Codex,
+            None,
+            false,
+            10,
+            ScanCaps::default(),
+        )
+        .unwrap();
         assert!(report.partial);
         assert_eq!(report.limit_reason, Some("scan_io"));
         assert_eq!(report.walk_errors, 1);
 
         let file_root = dir.path().join("root.jsonl");
         fs::write(&file_root, b"{}").unwrap();
-        let (_, report) = scan(&[file_root], Provider::Codex, None, false, 10).unwrap();
+        let (_, report) = scan(
+            &[file_root],
+            Provider::Codex,
+            None,
+            false,
+            10,
+            ScanCaps::default(),
+        )
+        .unwrap();
         assert!(report.partial);
         assert_eq!(report.limit_reason, Some("scan_io"));
         assert_eq!(report.walk_errors, 1);
@@ -372,6 +406,7 @@ mod tests {
             None,
             false,
             10,
+            ScanCaps::default(),
         )
         .unwrap();
 
