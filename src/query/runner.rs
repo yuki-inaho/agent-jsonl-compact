@@ -47,6 +47,10 @@ pub const DEFAULT_MAX_EVENTS: usize = 200;
 pub const MAX_MAX_EVENTS: usize = 10_000;
 pub const DEFAULT_OUTPUT_BYTES: usize = 32_768;
 pub const MIN_OUTPUT_BYTES: usize = 8_192;
+/// Over-limit records listed (with retry cursors) in `counts.uninspected.samples`.
+const UNINSPECTED_SAMPLE_CAP: usize = 8;
+/// Records one response may skip under `--skip-uninspected` before it stops like the default.
+const MAX_SKIPPED_TRACKED: usize = 4_096;
 pub const MAX_MATCH_RANGES: usize = 256;
 pub const MAX_QUERIES: usize = 64;
 pub const MAX_QUERY_BYTES: usize = 4_096;
@@ -341,6 +345,11 @@ struct Shared {
     max_events: usize,
     max_output_bytes: usize,
     max_record_bytes: u64,
+    /// Continue past records above `max_record_bytes` (explicit `--skip-uninspected` or a
+    /// cursor issued with it). The response stays partial.
+    skip_uninspected: bool,
+    /// Records already skipped before the resumed page cursor.
+    skipped_before_cursor: u64,
     context: usize,
     output: crate::cli::QueryOutput,
     kind: QueryKind,
@@ -473,6 +482,8 @@ fn parse_shared(args: &SharedQueryArgs, kind: QueryKind, context: usize) -> Resu
             .max_record_bytes
             .unwrap_or(DEFAULT_MAX_RECORD_BYTES)
             .max(1),
+        skip_uninspected: args.skip_uninspected,
+        skipped_before_cursor: 0,
         context,
         output: args.output,
         kind,
@@ -613,6 +624,15 @@ fn run_query(
         // An explicit --regex must not silently override the stored literal/regex mode.
         if shared.explicit_regex && shared.regex != payload.regex {
             return cursor_failure(CursorProblem::FilterMismatch);
+        }
+        // A cursor issued without skipping must not silently start skipping; an omitted flag
+        // inherits the stored mode, and a page keeps the count skipped before it.
+        if shared.skip_uninspected && !payload.skip_uninspected {
+            return cursor_failure(CursorProblem::FilterMismatch);
+        }
+        shared.skip_uninspected = payload.skip_uninspected;
+        if payload.kind == CursorKind::Page {
+            shared.skipped_before_cursor = payload.skipped_uninspected;
         }
         // `context` is part of the semantic query profile: omitted reuses the cursor's value,
         // explicit must match, explicit conflict is a typed error.
@@ -957,6 +977,10 @@ fn run_query(
                     .iter()
                     .filter(|e| e.kind == Kind::Unknown || e.kind == Kind::ParseError)
                     .count() as u64;
+                stats.excluded_known_type += events
+                    .iter()
+                    .filter(|e| e.kind == Kind::KnownMetadata)
+                    .count() as u64;
                 stats.framework_excluded += events
                     .iter()
                     .filter(|e| {
@@ -1046,10 +1070,24 @@ fn run_query(
                 if flavor == RecordFlavor::Jsonl {
                     adjusted.raw_line = line_counter;
                 }
-                // No explicit skip in 0.3: an over-limit record is always reported as
-                // `uninspected` and makes the response partial (rc1) without an append cursor.
-                stats.uninspected.push(adjusted);
-                Ok(false)
+                // An over-limit record is always reported as `uninspected` and makes the
+                // response partial (rc1) without an append cursor. Only an explicit
+                // `--skip-uninspected` continues past it; the skipped range stays recorded.
+                stats.uninspected_total += 1;
+                // Bounded bookkeeping: past `MAX_SKIPPED_TRACKED` skips, stop like the default.
+                let limit_reached = shared.skip_uninspected
+                    && stats.uninspected_starts.len() >= MAX_SKIPPED_TRACKED;
+                let stop = !shared.skip_uninspected || limit_reached;
+                // The row a scan stops at is always sampled so its retry cursor can resume.
+                if stop || stats.uninspected.len() < UNINSPECTED_SAMPLE_CAP {
+                    stats.uninspected.push(adjusted);
+                }
+                if stop {
+                    stats.skip_limit_reached = limit_reached;
+                    return Ok(false);
+                }
+                stats.uninspected_starts.push(adjusted.byte_start);
+                Ok(true)
             }
             LineItem::PendingTail {
                 last_complete_end, ..
@@ -1086,13 +1124,14 @@ fn run_query(
     }
     // A pending (still-being-written) tail is fine for a checkpoint: the append cursor sits at
     // the last complete line. Uninspected/invalid records still block it.
-    let scan_complete = stats.uninspected.is_empty()
+    let scan_complete = stats.uninspected_total == 0
+        && shared.skipped_before_cursor == 0
         && !stats.source_changed
         && (stats.pending_tail || stats.reached_snapshot_end);
     let selection = selector.finish();
     if let Some(wanted) = &event_filter_id {
         if selection.primary_ids.is_empty()
-            && stats.uninspected.is_empty()
+            && stats.uninspected_total == 0
             && stats.invalid == 0
             && !stats.source_changed
         {
@@ -1256,7 +1295,15 @@ fn run_query(
 struct ScanStats {
     invalid: u64,
     invalid_samples: Vec<RecordSpan>,
+    /// First `UNINSPECTED_SAMPLE_CAP` over-limit records, plus the one a scan stopped at
+    /// (each with a retry cursor in the output).
     uninspected: Vec<RecordSpan>,
+    /// Every over-limit record met in this response, sampled or not.
+    uninspected_total: u64,
+    /// Start offsets of records skipped under `--skip-uninspected` (at most
+    /// `MAX_SKIPPED_TRACKED`), used to carry an exact skipped count into page cursors.
+    uninspected_starts: Vec<u64>,
+    skip_limit_reached: bool,
     pending_tail: bool,
     complete_end: Option<u64>,
     read_bytes: u64,
@@ -1264,6 +1311,8 @@ struct ScanStats {
     scanned_events: u64,
     empty_records: u64,
     unknown_events: u64,
+    /// Known non-conversation records (`Kind::KnownMetadata`), never rendered.
+    excluded_known_type: u64,
     unknown_samples: Vec<RecordSpan>,
     time_unknown: u64,
     excluded_time: u64,
@@ -1496,6 +1545,12 @@ fn render(
             } else {
                 String::new()
             },
+            skip_uninspected: shared.skip_uninspected,
+            skipped_uninspected: skipped_before(
+                shared,
+                &stats.uninspected_starts,
+                event.source.byte_start,
+            ),
         }
         .encode()
     });
@@ -1538,6 +1593,9 @@ fn render(
                 mtime_ns: file_mtime_ns(path).unwrap_or(0),
                 input_kind: String::new(),
                 file_sha256: String::new(),
+                // Mode is profile state; an append cursor is only issued with nothing skipped.
+                skip_uninspected: shared.skip_uninspected,
+                skipped_uninspected: 0,
             }
             .encode()
         })
@@ -1570,7 +1628,8 @@ fn render(
         .as_ref()
         .map(|r| r.incomplete || r.uninspected > 0 || r.invalid > 0)
         .unwrap_or(false);
-    let status_str = if !stats.uninspected.is_empty()
+    let status_str = if stats.uninspected_total > 0
+        || shared.skipped_before_cursor > 0
         || stats.invalid > 0
         || stats.source_changed
         || stats.search_timed_out
@@ -1637,7 +1696,9 @@ fn render(
                 "samples": stats.invalid_samples.iter().map(|s| json!({"raw_line": s.raw_line, "byte_start": s.byte_start, "byte_end": s.byte_end})).collect::<Vec<_>>(),
             },
             "uninspected": {
-                "records": stats.uninspected.len() as u64,
+                "records": stats.uninspected_total,
+                "skipped_before_cursor": shared.skipped_before_cursor,
+                "skip_limit_reached": stats.skip_limit_reached,
                 "samples": stats.uninspected.iter().map(|s| json!({
                     "raw_line": s.raw_line,
                     "byte_start": s.byte_start,
@@ -1647,6 +1708,7 @@ fn render(
                     // this rejected row without re-emitting the processed prefix.
                     "retry_cursor": retry_cursor_token(
                         s,
+                        skipped_before(shared, &stats.uninspected_starts, s.byte_start),
                         provider,
                         flavor,
                         file_sha256,
@@ -1664,6 +1726,7 @@ fn render(
             },
             "skipped_records": 0,
             "framework_excluded": {"events": stats.framework_excluded},
+            "excluded_known_type": {"events": stats.excluded_known_type},
             "time_unknown": {"events": stats.time_unknown},
             "excluded_time": {"events": stats.excluded_time},
             "excluded_role": {"events": stats.excluded_role},
@@ -1720,7 +1783,9 @@ fn render(
         },
         "pending_tail": stats.pending_tail,
         "source_changed": stats.source_changed,
-        "exhausted": page_cursor.is_none() && stats.uninspected.is_empty(),
+        "exhausted": page_cursor.is_none()
+            && stats.uninspected_total == 0
+            && shared.skipped_before_cursor == 0,
         "page_cursor": page_cursor,
         "append_cursor": append_cursor,
         "cursor_note": if flavor == RecordFlavor::OpenCodeExport {
@@ -1769,6 +1834,7 @@ fn render(
 #[allow(clippy::too_many_arguments)]
 fn retry_cursor_token(
     span: &RecordSpan,
+    skipped_uninspected: u64,
     provider: Provider,
     flavor: RecordFlavor,
     file_sha256: &str,
@@ -1820,8 +1886,18 @@ fn retry_cursor_token(
         } else {
             String::new()
         },
+        skip_uninspected: shared.skip_uninspected,
+        skipped_uninspected,
     }
     .encode()
+}
+
+/// Records skipped before `offset`: those carried in by the resumed cursor plus the ones this
+/// response skipped earlier in the file. Skips after `offset` are re-met by the next page.
+fn skipped_before(shared: &Shared, starts: &[u64], offset: u64) -> u64 {
+    shared
+        .skipped_before_cursor
+        .saturating_add(starts.iter().filter(|start| **start < offset).count() as u64)
 }
 
 fn cursor_failure(problem: CursorProblem) -> Prepared {
@@ -1990,12 +2066,24 @@ fn validate_cursor(
         validation_bytes,
     )
     .map_err(|_| CursorProblem::Malformed)?;
-    if subevents == 0 {
-        if payload.offset != payload.snapshot_end || payload.subevent_index != 0 {
-            return Err(CursorProblem::OffsetOutOfRange);
+    match subevents {
+        // An over-limit row: a default cursor must raise the cap first, while a
+        // `--skip-uninspected` cursor resumes there and skips (and reports) it again.
+        None => {
+            if !payload.skip_uninspected || payload.subevent_index != 0 {
+                return Err(CursorProblem::OffsetOutOfRange);
+            }
         }
-    } else if i64::from(payload.subevent_index) >= subevents {
-        return Err(CursorProblem::OffsetOutOfRange);
+        Some(0) => {
+            if payload.offset != payload.snapshot_end || payload.subevent_index != 0 {
+                return Err(CursorProblem::OffsetOutOfRange);
+            }
+        }
+        Some(count) => {
+            if i64::from(payload.subevent_index) >= count {
+                return Err(CursorProblem::OffsetOutOfRange);
+            }
+        }
     }
     // Boundary anchor (old snapshot tail).
     let window =
@@ -2067,11 +2155,17 @@ fn resolve_input(shared: &Shared) -> Result<Option<PathBuf>, Prepared> {
             "OpenCode run logs need an explicit --root (no guessed database path)",
         ));
     }
-    let (candidates, report) =
-        match crate::query::sessions::scan(&roots, provider, None, false, 10_000) {
-            Ok(result) => result,
-            Err(err) => return Err(failure("session_ambiguous", &err.to_string())),
-        };
+    let (candidates, report) = match crate::query::sessions::scan(
+        &roots,
+        provider,
+        None,
+        false,
+        10_000,
+        crate::query::sessions::ScanCaps::default(),
+    ) {
+        Ok(result) => result,
+        Err(err) => return Err(failure("session_ambiguous", &err.to_string())),
+    };
     if report.partial
         || report.scan_limit_reached
         || report.files_unreadable > 0
@@ -2146,19 +2240,23 @@ fn subevents_at(
     provider: &crate::query::model::Provider,
     max_record_bytes: u64,
     validation_bytes: &mut u64,
-) -> anyhow::Result<i64> {
+) -> anyhow::Result<Option<i64>> {
     use crate::query::reader::{LineItem, SourceReader};
     // Use the caller's cap so a retry with a raised cap can validate the rejected row.
+    // `None` means the row at `offset` is above that cap.
     let mut reader = SourceReader::open(path, max_record_bytes)?;
-    let mut count: i64 = 0;
+    let mut count: Option<i64> = Some(0);
     let source_id = crate::query::source::file_source_id(path);
     let mut normalizer = Normalizer::new(*provider, String::new());
     let _ = reader.scan_from(offset, |item| match item {
         LineItem::Line { span, bytes } => {
-            count = normalizer.normalize(span, &bytes, &source_id).len() as i64;
+            count = Some(normalizer.normalize(span, &bytes, &source_id).len() as i64);
             Ok(false)
         }
-        LineItem::Uninspected { .. } => Ok(false),
+        LineItem::Uninspected { .. } => {
+            count = None;
+            Ok(false)
+        }
         LineItem::PendingTail { .. } => Ok(false),
     })?;
     *validation_bytes += reader.read_stream_bytes();
@@ -2208,6 +2306,11 @@ fn prepare_sessions(args: &SessionsArgs) -> Prepared {
         args.root.clone()
     };
 
+    let defaults = crate::query::sessions::ScanCaps::default();
+    let caps = crate::query::sessions::ScanCaps {
+        max_file_bytes: args.max_scan_file_bytes.unwrap_or(defaults.max_file_bytes),
+        max_total_bytes: args.max_scan_bytes.unwrap_or(defaults.max_total_bytes),
+    };
     let mut candidates = Vec::new();
     let mut reports = Vec::new();
     for provider in &providers {
@@ -2217,6 +2320,7 @@ fn prepare_sessions(args: &SessionsArgs) -> Prepared {
             args.cwd.as_deref(),
             args.cwd_children,
             args.scan_limit,
+            caps,
         ) {
             Ok((found, report)) => {
                 // Preserve the listing contract: any duplicate id in a complete scan is an
@@ -2272,6 +2376,8 @@ fn prepare_sessions(args: &SessionsArgs) -> Prepared {
             "roots": roots.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>(),
             "files_scanned": reports.iter().map(|r| r.files_scanned).sum::<u64>(),
             "scan_limit": args.scan_limit,
+            "max_scan_file_bytes": caps.max_file_bytes,
+            "max_scan_bytes": caps.max_total_bytes,
             "scan_limit_reached": reports.iter().any(|r| r.scan_limit_reached),
             "entries_visited": reports.iter().map(|r| r.entries_visited).sum::<u64>(),
             "scan_bytes": reports.iter().map(|r| r.scan_bytes).sum::<u64>(),

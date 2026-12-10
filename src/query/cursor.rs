@@ -81,6 +81,12 @@ pub struct CursorPayload {
     /// Whole-file SHA-256 for fixed JSON exports. Empty for JSONL cursors.
     #[serde(default)]
     pub file_sha256: String,
+    /// `--skip-uninspected` mode, inherited when the flag is omitted on resume.
+    #[serde(default)]
+    pub skip_uninspected: bool,
+    /// Over-limit records skipped before this cursor; keeps later pages partial.
+    #[serde(default)]
+    pub skipped_uninspected: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +151,7 @@ impl CursorPayload {
             || self.offset > self.snapshot_end
             || self.raw_line > self.snapshot_end.saturating_add(1)
             || self.complete_line_count > self.snapshot_end.saturating_add(1)
+            || self.skipped_uninspected > self.snapshot_end.saturating_add(1)
             || self.filters.fingerprint_bytes(self.event_filter.as_deref()) > 2_048
         {
             return Err(CursorProblem::Malformed);
@@ -255,6 +262,8 @@ mod tests {
             mtime_ns: 1,
             input_kind: String::new(),
             file_sha256: String::new(),
+            skip_uninspected: false,
+            skipped_uninspected: 0,
         }
     }
 
@@ -263,6 +272,23 @@ mod tests {
         let payload = sample(CursorKind::Page);
         let token = payload.encode();
         assert_eq!(CursorPayload::decode(&token).unwrap(), payload);
+    }
+
+    #[test]
+    fn cursor_without_skip_fields_decodes() {
+        // Cursors issued before `--skip-uninspected` existed carry neither skip field.
+        let payload = sample(CursorKind::Page);
+        let mut json = serde_json::to_value(&payload).unwrap();
+        let object = json.as_object_mut().unwrap();
+        object.remove("skip_uninspected");
+        object.remove("skipped_uninspected");
+        let token = format!(
+            "c{}:{}",
+            CURSOR_VERSION,
+            base64url_encode(serde_json::to_string(&json).unwrap().as_bytes())
+        );
+        let decoded = CursorPayload::decode(&token).expect("old cursor still decodes");
+        assert_eq!(decoded, payload);
     }
 
     #[test]

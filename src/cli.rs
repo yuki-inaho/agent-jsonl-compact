@@ -205,6 +205,10 @@ pub struct SharedQueryArgs {
     /// 1レコードの処理上限byte。
     #[arg(long = "max-record-bytes")]
     pub max_record_bytes: Option<u64>,
+
+    /// 上限を超えたレコードを読み飛ばして走査を続けます。結果はpartial(rc1)のままです。
+    #[arg(long = "skip-uninspected")]
+    pub skip_uninspected: bool,
 }
 
 #[derive(Debug, Clone, clap::Args)]
@@ -264,6 +268,14 @@ pub struct SessionsArgs {
     /// 走査するfile数の上限。
     #[arg(long = "scan-limit", default_value_t = 10000)]
     pub scan_limit: usize,
+
+    /// 1ファイルの読取り上限byte。既定64 MiB。超えるファイルは読まずpartialにします。
+    #[arg(long = "max-scan-file-bytes", value_parser = clap::value_parser!(u64).range(1..))]
+    pub max_scan_file_bytes: Option<u64>,
+
+    /// provider毎の探索全体の読取り上限byte。既定256 MiB。超えると探索を止めpartialにします。
+    #[arg(long = "max-scan-bytes", value_parser = clap::value_parser!(u64).range(1..))]
+    pub max_scan_bytes: Option<u64>,
 
     /// 出力表現。text(既定)またはjsonl。
     #[arg(long = "output", value_enum, default_value = "text")]

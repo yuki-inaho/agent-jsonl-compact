@@ -128,6 +128,22 @@ pub fn json_text(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| String::new())
 }
 
+/// Provenance written by Claude Code in an `origin` object (`{"kind": ...}`) on user rows and
+/// on `queued_command` attachments: `"human"`, `"framework"`, or `None` when the field is
+/// missing or its value is not recognised. Shared by the viewer and the legacy exporter so both
+/// apply one rule; the turn-wide `turnOrigin` / `promptSource` fields are deliberately ignored.
+pub fn claude_origin_kind(origin: Option<&Value>) -> Option<&'static str> {
+    match origin
+        .and_then(Value::as_object)
+        .and_then(|o| o.get("kind"))
+        .and_then(Value::as_str)
+    {
+        Some("human") => Some("human"),
+        Some("auto-continuation" | "task-notification") => Some("framework"),
+        _ => None,
+    }
+}
+
 pub fn text_from(content: Option<&Value>) -> String {
     match content {
         Some(Value::String(text)) => text.clone(),
