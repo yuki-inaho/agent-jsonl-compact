@@ -2784,6 +2784,274 @@ fn d1_skip_limit_stops_with_resumable_sample() {
     );
 }
 
+fn b64_payload(len: usize) -> String {
+    "iVBORw0KGgo".repeat(len / 11 + 1)[..len].to_string()
+}
+
+/// Claude Code row whose tool result carries the same screenshot twice: as an image block and
+/// as `toolUseResult.file.base64`.
+fn claude_screenshot_rows(len: usize) -> String {
+    let mut body = line(&claude_user(
+        "img",
+        "u1",
+        "look at the chart",
+        "2026-10-01T00:00:00Z",
+    ));
+    body.push_str(&line(&claude_tool_use(
+        "img",
+        "a1",
+        "toolu_1",
+        "Read",
+        json!({"file_path": "/work/repo/chart.png"}),
+        "2026-10-01T00:00:01Z",
+    )));
+    body.push_str(&line(&json!({
+        "type": "user", "uuid": "u2", "sessionId": "img", "timestamp": "2026-10-01T00:00:02Z",
+        "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1",
+            "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                "data": b64_payload(len)}}]}]},
+        "toolUseResult": {"type": "image", "file": {"type": "image/png", "base64": b64_payload(len),
+            "originalSize": len, "dimensions": {"width": 10, "height": 10}}}
+    })));
+    body.push_str(&line(&claude_assistant_text(
+        "img",
+        "a2",
+        "AFTERIMAGE the chart rises",
+        "2026-10-01T00:00:03Z",
+    )));
+    body
+}
+
+#[test]
+fn base64_claude_screenshot_line_is_read_without_payload() {
+    let sandbox = Sandbox::new();
+    let input = sandbox.write("img.jsonl", &claude_screenshot_rows(8_000));
+    let out = ok(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            input.to_str().unwrap(),
+            "--scope",
+            "all",
+            "--max-record-bytes",
+            "4096",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let meta = out.metadata();
+    assert_eq!(status(&meta), "ok", "{meta:#?}");
+    assert_eq!(count_field(&meta, &["counts", "uninspected"], "records"), 0);
+    assert_eq!(
+        count_field(&meta, &["counts", "base64_omitted"], "values"),
+        2
+    );
+    assert_eq!(
+        count_field(&meta, &["counts", "base64_omitted"], "bytes"),
+        16_000
+    );
+    let events = out.events();
+    assert!(events
+        .iter()
+        .any(|e| ev_text(e) == "AFTERIMAGE the chart rises"));
+    let output = events
+        .iter()
+        .find(|e| e["kind"] == "tool_output")
+        .expect("tool result event");
+    assert_eq!(ev_text(output), "[image]");
+    // Positions still describe the original bytes.
+    let raw = fs::read(&input).unwrap();
+    let start = output["source"]["byte_start"].as_u64().unwrap() as usize;
+    let end = output["source"]["byte_end"].as_u64().unwrap() as usize;
+    assert!(end - start > 16_000, "span covers the original line");
+    assert_eq!(raw[end - 1], b'\n');
+    assert!(raw[start..end].starts_with(b"{"));
+
+    let found = ok(
+        &sandbox,
+        &[
+            "search",
+            "-i",
+            input.to_str().unwrap(),
+            "--query",
+            "AFTERIMAGE",
+            "--max-record-bytes",
+            "4096",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(found.events().len(), 1);
+}
+
+#[test]
+fn base64_codex_image_url_is_omitted() {
+    let sandbox = Sandbox::new();
+    let mut body = line(&codex_session_meta("cx", "/repoA", "2026-10-01T00:00:00Z"));
+    body.push_str(&line(&json!({
+        "timestamp": "2026-10-01T00:00:01Z", "type": "response_item",
+        "payload": {"type": "function_call_output", "call_id": "c1", "output": [
+            {"type": "input_image", "image_url": format!("data:image/png;base64,{}", b64_payload(9_000))}
+        ]}
+    })));
+    body.push_str(&line(&codex_message(
+        "user",
+        "AFTERCODEX next question",
+        "2026-10-01T00:00:02Z",
+        None,
+    )));
+    let input = sandbox.write("cx.jsonl", &body);
+    let out = ok(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            input.to_str().unwrap(),
+            "--scope",
+            "all",
+            "--max-record-bytes",
+            "4096",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let meta = out.metadata();
+    assert_eq!(
+        count_field(&meta, &["counts", "uninspected"], "records"),
+        0,
+        "{meta:#?}"
+    );
+    assert_eq!(
+        count_field(&meta, &["counts", "base64_omitted"], "values"),
+        1
+    );
+    assert!(out
+        .events()
+        .iter()
+        .any(|e| ev_text(e) == "AFTERCODEX next question"));
+}
+
+#[test]
+fn base64_lookalike_text_is_reread_and_kept_whole() {
+    // A data-URL-looking value that turns out not to be base64 must not lose any text.
+    let sandbox = Sandbox::new();
+    let text = format!(
+        "data:image/png;base64,{} REREADWORD continues here",
+        b64_payload(5_000)
+    );
+    let mut body = line(&codex_session_meta("rr", "/repoA", "2026-10-01T00:00:00Z"));
+    body.push_str(&line(&codex_message(
+        "user",
+        &text,
+        "2026-10-01T00:00:01Z",
+        None,
+    )));
+    let input = sandbox.write("rr.jsonl", &body);
+    let out = ok(
+        &sandbox,
+        &[
+            "search",
+            "-i",
+            input.to_str().unwrap(),
+            "--query",
+            "REREADWORD",
+            "--max-output-bytes",
+            "65536",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let events = out.events();
+    assert_eq!(events.len(), 1, "{out:#?}");
+    assert_eq!(ev_text(&events[0]), text);
+    let meta = out.metadata();
+    assert_eq!(
+        count_field(&meta, &["counts", "base64_omitted"], "values"),
+        0
+    );
+    assert_eq!(status(&meta), "ok");
+}
+
+#[test]
+fn base64_omitted_lines_keep_cursor_and_event_lookup() {
+    let sandbox = Sandbox::new();
+    let input = sandbox.write("img-pages.jsonl", &claude_screenshot_rows(8_000));
+    let path = input.to_str().unwrap();
+    let mut texts = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..10 {
+        let mut args = vec![
+            "view",
+            "-i",
+            path,
+            "--scope",
+            "all",
+            "--max-record-bytes",
+            "4096",
+            "--limit",
+            "1",
+            "--output",
+            "jsonl",
+        ];
+        if let Some(token) = cursor.as_deref() {
+            args.extend_from_slice(&["--cursor", token]);
+        }
+        let page = ok(&sandbox, &args);
+        for event in page.events() {
+            texts.push(ev_text(&event).to_string());
+        }
+        match page.metadata()["page_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_string()),
+            None => break,
+        }
+    }
+    assert!(texts.iter().any(|t| t == "[image]"), "{texts:?}");
+    assert_eq!(
+        texts.last().map(String::as_str),
+        Some("AFTERIMAGE the chart rises")
+    );
+
+    let all = ok(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--scope",
+            "all",
+            "--max-record-bytes",
+            "4096",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let output = all
+        .events()
+        .into_iter()
+        .find(|e| e["kind"] == "tool_output")
+        .unwrap();
+    let id = output["event_id"].as_str().unwrap().to_string();
+    let lookup = ok(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--scope",
+            "all",
+            "--event",
+            &id,
+            "--max-record-bytes",
+            "4096",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(lookup.events().len(), 1);
+    assert_eq!(ev_text(&lookup.events()[0]), "[image]");
+}
+
 // A10 -----------------------------------------------------------------------
 
 #[test]

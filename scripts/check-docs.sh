@@ -39,6 +39,7 @@ check_pair docs/adr/0005-bilingual-documentation.md docs/adr/0005-bilingual-docu
 check_pair docs/adr/0006-safe-installation-and-storage.md docs/adr/0006-safe-installation-and-storage.en.md
 check_pair docs/adr/0007-untrusted-log-evidence.md docs/adr/0007-untrusted-log-evidence.en.md
 check_pair docs/adr/0008-explicit-uninspected-skip.md docs/adr/0008-explicit-uninspected-skip.en.md
+check_pair docs/adr/0009-omit-base64-payloads.md docs/adr/0009-omit-base64-payloads.en.md
 
 if [ "$fail" -ne 0 ]; then
   echo "docs language pairs: FAILED"

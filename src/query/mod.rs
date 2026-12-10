@@ -17,5 +17,6 @@ pub mod runner;
 pub mod select;
 pub mod sessions;
 pub mod source;
+pub mod strip;
 pub mod toolpair;
 pub mod version;

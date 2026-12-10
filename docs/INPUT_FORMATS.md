@@ -48,7 +48,7 @@ Claude Code 2.1.319〜2.1.341 の記録で次を観測し、合成データの�
   `queue-operation`、`system`、`file-history-snapshot`、`file-history-delta`、`tools-used`、`derived-from`、
   `cost-state`、`queued_command` 以外の `attachment` は会話を含まない既知の type として、viewer の
   `counts.excluded_known_type` に数え、どの scope にも出しません。一覧に無い type は今までどおり `unknown` です。
-- 画面の画像を読んだツールの結果は 1 行が 1 MiB を超えることがあります。`--skip-uninspected` で後ろを読めます（[ADR 0008](adr/0008-explicit-uninspected-skip.md)）。
+- 画面の画像を読んだツールの結果は、画像を `source.data` と `toolUseResult.file.base64` に base64 で 2 回書くため、1 行が 1 MiB を超えることがあります。viewer はこの本体を読みながら外し、`media_type` などは残します（[ADR 0009](adr/0009-omit-base64-payloads.md)）。Codex の `image_url` の data URL も同じです。base64 以外の理由で上限を超える行は `--skip-uninspected` で後ろを読めます（[ADR 0008](adr/0008-explicit-uninspected-skip.md)）。
 
 `isMeta` は legacy 抽出で `injected` / `origin=framework`、`isCompactSummary` は
 `compacted` / `origin=compaction` として残します。viewer はこれらを hard scope から除外します。

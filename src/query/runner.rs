@@ -1099,6 +1099,7 @@ fn run_query(
         }
     });
     stats.read_bytes = reader.read_stream_bytes();
+    stats.base64_omitted = reader.base64_omitted();
     stats.aux_detect_bytes = aux_detect_bytes;
     stats.aux_metadata_bytes = aux_metadata_bytes;
     // The snapshot is only a promise about the file observed at open. A concurrent write during
@@ -1313,6 +1314,8 @@ struct ScanStats {
     unknown_events: u64,
     /// Known non-conversation records (`Kind::KnownMetadata`), never rendered.
     excluded_known_type: u64,
+    /// Base64 payloads removed while reading (ADR 0009).
+    base64_omitted: crate::query::strip::Omitted,
     unknown_samples: Vec<RecordSpan>,
     time_unknown: u64,
     excluded_time: u64,
@@ -1727,6 +1730,10 @@ fn render(
             "skipped_records": 0,
             "framework_excluded": {"events": stats.framework_excluded},
             "excluded_known_type": {"events": stats.excluded_known_type},
+            "base64_omitted": {
+                "values": stats.base64_omitted.values,
+                "bytes": stats.base64_omitted.bytes,
+            },
             "time_unknown": {"events": stats.time_unknown},
             "excluded_time": {"events": stats.excluded_time},
             "excluded_role": {"events": stats.excluded_role},
@@ -2026,18 +2033,20 @@ fn validate_cursor(
             return Err(CursorProblem::OffsetOutOfRange);
         }
         // Match JSONL cursor validation: the caller must raise the record budget before
-        // retrying an oversized element. Do not parse it merely to validate a subevent.
-        if span.byte_end - span.byte_start > max_record_bytes {
-            return Err(CursorProblem::OffsetOutOfRange);
-        }
+        // retrying an oversized element. Do not parse it merely to validate a subevent. The
+        // limit applies to the bytes kept after base64 removal, as in the scan (ADR 0009).
         let record = RecordSpan {
             raw_line: span.raw_line,
             byte_start: span.byte_start,
             byte_end: span.byte_end,
         };
-        let bytes = doc.span_bytes(&record).ok_or(CursorProblem::Malformed)?;
+        let raw = doc.span_bytes(&record).ok_or(CursorProblem::Malformed)?;
+        let (bytes, _) = crate::query::export_v2::retained_element(raw);
+        if bytes.len() as u64 > max_record_bytes {
+            return Err(CursorProblem::OffsetOutOfRange);
+        }
         let mut normalizer = Normalizer::new(Provider::OpenCode, String::new());
-        let count = normalizer.normalize_export(record, bytes, source_id).len();
+        let count = normalizer.normalize_export(record, &bytes, source_id).len();
         if i64::from(payload.subevent_index) >= count as i64 {
             return Err(CursorProblem::OffsetOutOfRange);
         }

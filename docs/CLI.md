@@ -225,7 +225,11 @@ OpenCode v2 exportは固定JSONとして扱うため、append cursorを発行し
 - `--max-output-bytes`（既定32768、最小8192）は標準出力と標準エラー出力の合計です。
   メタデータ、タイトル、診断も含みます。収まらない場合は `budget_too_small`（終了コード2）で停止し、
   途中で切れた不正なJSONは出力しません。
-- `--max-record-bytes`（既定1 MiB）を超える行は、`uninspected` として元ログの範囲だけを返します。
+- 画像などのbase64のデータ本体は、読みながら外します（[ADR 0009](adr/0009-omit-base64-payloads.md)）。
+  対象は、キーが `data` / `base64` でbase64の文字だけの4 KiB以上の値と、4 KiB以上の `data:<type>;base64,` のdata URLです。
+  値は `[base64 omitted: N bytes]` に置き換え、隣の `media_type` などは残します。画像は今までどおり `[image]` と表示します。
+  外した数とbyte数は `counts.base64_omitted` に出ます。`source.byte_*` などの位置は元のファイルのままです。
+- `--max-record-bytes`（既定1 MiB）は、base64を外した後に残る大きさに適用します。これを超える行は、`uninspected` として元ログの範囲だけを返します。
   `status: partial`、終了コード1となり、`append_cursor` は発行しません。メタデータの
   `counts.uninspected.samples[].retry_cursor` を使って、より大きい上限で同じ位置から再読できます。
 - `--skip-uninspected` を付けると、上限を超えた行を `uninspected` に記録したまま、その後ろも読みます。

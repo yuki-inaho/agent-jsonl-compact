@@ -15,6 +15,7 @@ All notable changes to `agent-jsonl-compact` are recorded here.
 
 ### Changed
 
+- Drop base64 payloads such as images while reading records (`data` / `base64` values of base64 characters and `data:<type>;base64,` URLs, from 4 KiB). `--max-record-bytes` now applies to what remains, so Claude Code and Codex lines with screenshots are read in full instead of becoming `uninspected`. Images still render as `[image]`; the removed count and bytes appear in `counts.base64_omitted`. See ADR 0009.
 - Count Claude Code UI-state and request-metadata records (`mode`, `permission-mode`, `api-request-*`, `file-history-*`, `attachment` other than `queued_command`, and others listed in `docs/INPUT_FORMATS.en.md`) in the new `counts.excluded_known_type` instead of `counts.unknown`. They are no longer shown as empty events in `--scope all`. Unlisted types are still `unknown`.
 - `counts.uninspected.samples` now lists at most 8 records plus the one a scan stopped at; `counts.uninspected.records` is the exact total.
 - Claude Code user messages with a `framework` origin are now counted in `counts.framework_excluded`, so the number can be larger than before for the same transcript.

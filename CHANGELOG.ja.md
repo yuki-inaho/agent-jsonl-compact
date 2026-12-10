@@ -15,6 +15,7 @@
 
 ### 変更
 
+- 画像などのbase64のデータ本体を、読みながら外すようにしました（キーが `data` / `base64` でbase64の文字だけの値と、`data:<type>;base64,` のdata URL。4 KiB以上）。`--max-record-bytes` は外した後の大きさに適用するため、画面の画像を含むClaude CodeやCodexの行も `uninspected` にならず全文を読めます。画像は今までどおり `[image]` と表示し、外した数とbyte数は `counts.base64_omitted` に出ます。ADR 0009を参照してください。
 - Claude Codeの画面の状態やAPI要求の記録（`mode`、`permission-mode`、`api-request-*`、`file-history-*`、`queued_command` 以外の `attachment` など。一覧は `docs/INPUT_FORMATS.md`）を、`counts.unknown` ではなく新しい `counts.excluded_known_type` に数えます。`--scope all` に本文の無いイベントとして出なくなりました。一覧に無いtypeは今までどおり `unknown` です。
 - `counts.uninspected.samples` は最大8件と、走査が止まった記録だけを出します。`counts.uninspected.records` は正確な総数です。
 - Claude Codeのuser発言で出所が `framework` のものを `counts.framework_excluded` に数えるため、同じ記録でも以前より数が増えることがあります。

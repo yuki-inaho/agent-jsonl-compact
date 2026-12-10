@@ -233,7 +233,13 @@ The element at the cursor must also fit within `--max-record-bytes`; otherwise v
 - `--max-output-bytes` (default 32768, minimum 8192) is the combined stdout + stderr
   limit, including metadata, titles, and diagnostics. If the output cannot fit, the command
   stops with `budget_too_small` (exit code 2) instead of emitting incomplete JSON.
-- Lines larger than `--max-record-bytes` (default 1 MiB) are returned as `uninspected`
+- Base64 payloads such as images are dropped while reading ([ADR 0009](adr/0009-omit-base64-payloads.en.md)):
+  values of `data` / `base64` keys made only of base64 characters and data URLs (`data:<type>;base64,`), once
+  they reach 4 KiB. The value becomes `[base64 omitted: N bytes]`; siblings such as `media_type` stay, and images
+  still render as `[image]`. The number and bytes removed appear in `counts.base64_omitted`. Positions such as
+  `source.byte_*` still describe the original file.
+- `--max-record-bytes` (default 1 MiB) applies to what remains after base64 removal.
+  Lines larger than that are returned as `uninspected`
   with only their source range, `status: partial`, exit code 1, and no `append_cursor`. Use
   `counts.uninspected.samples[].retry_cursor` in metadata to re-read from the same
   position with a larger limit.

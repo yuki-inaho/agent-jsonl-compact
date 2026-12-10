@@ -15,6 +15,7 @@
 | [0006](0006-safe-installation-and-storage.md) | 依存関係の更新、MSRV、安全な保存と導入 | Implemented locally | [English](0006-safe-installation-and-storage.en.md) |
 | [0007](0007-untrusted-log-evidence.md) | 非信頼ログの証拠化、正規化・対応付け・cursor・探索・表示の資源境界 | Implemented locally | [English](0007-untrusted-log-evidence.en.md) |
 | [0008](0008-explicit-uninspected-skip.md) | 上限を超えた記録を `--skip-uninspected` で明示的に読み飛ばす | Implemented locally | [English](0008-explicit-uninspected-skip.en.md) |
+| [0009](0009-omit-base64-payloads.md) | 読取り時に画像などの base64 のデータ本体を外す | Implemented locally | [English](0009-omit-base64-payloads.en.md) |
 
 ## 既存ADRの英語要約
 

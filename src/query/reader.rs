@@ -5,10 +5,16 @@
 //! Records larger than `max_record_bytes` are not parsed; their exact byte range is recorded
 //! as `uninspected` so a later retry with a larger cap can re-read them from the original
 //! position instead of silently skipping them.
+//!
+//! Every record passes through [`Base64Stripper`] while it is read, so base64 payloads
+//! (screenshots, files) are dropped before they count against `max_record_bytes` (ADR 0009).
+//! Byte offsets always describe the original file.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+
+use crate::query::strip::{Base64Stripper, Omitted};
 
 /// Default processing limit for one physical raw record (1 MiB).
 pub const DEFAULT_MAX_RECORD_BYTES: u64 = 1_048_576;
@@ -84,6 +90,7 @@ pub struct SourceReader {
     pending_tail: bool,
     read_stream_bytes: u64,
     max_record_bytes: u64,
+    base64_omitted: Omitted,
 }
 
 impl SourceReader {
@@ -101,6 +108,7 @@ impl SourceReader {
             pending_tail: false,
             read_stream_bytes: 0,
             max_record_bytes: max_record_bytes.max(1),
+            base64_omitted: Omitted::default(),
         })
     }
 
@@ -118,6 +126,11 @@ impl SourceReader {
 
     pub fn snapshot_end(&self) -> u64 {
         self.snapshot_end
+    }
+
+    /// Base64 payloads removed from the records yielded so far.
+    pub fn base64_omitted(&self) -> Omitted {
+        self.base64_omitted
     }
 
     pub fn read_stream_bytes(&self) -> u64 {
@@ -146,11 +159,15 @@ impl SourceReader {
         self.file.seek(SeekFrom::Start(from))?;
         let mut reader = BufReader::with_capacity(64 * 1024, self.file.try_clone()?);
         let mut buf: Vec<u8> = Vec::new();
+        let mut stripper = Base64Stripper::new();
 
         while self.complete_end < self.snapshot_end {
             let start = self.complete_end;
             let next_line = self.lineno + 1;
             buf.clear();
+            stripper.reset();
+            // Raw bytes of this record consumed so far; `buf` holds only the retained bytes.
+            let mut raw_len: u64 = 0;
             let mut terminated = false;
             // `None` = the snapshot boundary was reached without a newline.
             let mut terminated_at: Option<u64> = None;
@@ -158,7 +175,7 @@ impl SourceReader {
             // Bounded forward read: never look past the frozen snapshot, never read past the
             // newline (so there is nothing to put back / re-count).
             while terminated_at.is_none() {
-                let position = start + buf.len() as u64;
+                let position = start + raw_len;
                 if position >= self.snapshot_end {
                     break;
                 }
@@ -171,16 +188,18 @@ impl SourceReader {
                 match window.iter().position(|b| *b == b'\n') {
                     Some(index) => {
                         let take = index + 1;
-                        buf.extend_from_slice(&window[..take]);
+                        stripper.push(&window[..take], &mut buf);
                         reader.consume(take);
                         self.read_stream_bytes += take as u64;
+                        raw_len += take as u64;
                         terminated = true;
-                        terminated_at = Some(start + buf.len() as u64);
+                        terminated_at = Some(start + raw_len);
                     }
                     None => {
-                        buf.extend_from_slice(window);
+                        stripper.push(window, &mut buf);
                         reader.consume(want);
                         self.read_stream_bytes += want as u64;
+                        raw_len += want as u64;
                         // Oversize: stop retaining bytes, only locate the end of the record.
                         if buf.len() as u64 > self.max_record_bytes {
                             break;
@@ -189,16 +208,29 @@ impl SourceReader {
                 }
             }
 
-            if buf.is_empty() && terminated_at.is_none() {
+            if raw_len == 0 && terminated_at.is_none() {
                 break;
             }
-            let oversize = buf.len() as u64 > self.max_record_bytes;
+            let mut oversize = buf.len() as u64 > self.max_record_bytes;
+            if terminated && !oversize && stripper.conflict() {
+                // A value looked like base64 long enough to be dropped and then was not: the
+                // retained bytes lost part of it. Re-read the original record unfiltered when it
+                // fits the cap; otherwise it stays uninspected like any over-limit record.
+                if raw_len <= self.max_record_bytes {
+                    buf = read_range(&self.path, start, raw_len)?;
+                    self.read_stream_bytes += raw_len;
+                } else {
+                    oversize = true;
+                }
+            } else if terminated && !oversize {
+                self.base64_omitted.add(stripper.omitted());
+            }
 
             if oversize {
                 if !terminated {
-                    // The retained prefix already ended at `start + buf.len()`; drain only the
+                    // The consumed prefix already ended at `start + raw_len`; drain only the
                     // remainder of this record, bounded by the frozen snapshot.
-                    let prefix_end = start + buf.len() as u64;
+                    let prefix_end = start + raw_len;
                     let (drained, found) =
                         drain_to_newline(&mut reader, prefix_end, self.snapshot_end)?;
                     self.read_stream_bytes += drained;
@@ -247,8 +279,7 @@ impl SourceReader {
                 break;
             }
 
-            let len = buf.len() as u64;
-            self.complete_end = start + len;
+            self.complete_end = start + raw_len;
             self.lineno += 1;
             self.complete_lines += 1;
             let span = RecordSpan {
@@ -271,6 +302,16 @@ impl SourceReader {
             read_stream_bytes: self.read_stream_bytes,
         })
     }
+}
+
+/// Read `len` original bytes at `start` through a separate handle (the scanning reader's position
+/// is left untouched).
+fn read_range(path: &Path, start: u64, len: u64) -> io::Result<Vec<u8>> {
+    let mut file = open_regular(path)?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut buf = vec![0u8; len as usize];
+    file.read_exact(&mut buf)?;
+    Ok(buf)
 }
 
 /// Consume bytes until (and including) the next newline, never reading past `snapshot_end`.
