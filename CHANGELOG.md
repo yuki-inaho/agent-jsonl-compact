@@ -9,6 +9,19 @@ All notable changes to `agent-jsonl-compact` are recorded here.
 ### Added
 
 - Read OpenCode v2.2.5 session export JSON with `view` and `search`, including user/assistant messages, tool calls and results, original byte positions, and fixed-file page cursors. The input is capped at 128 MiB; database reads, automatic export discovery, legacy extraction, and append cursors are not supported. Desktop exports have not been tested.
+- Add `--skip-uninspected` to `view` and `search`. It continues scanning past records above `--max-record-bytes` while still reporting them; the result stays `partial` (exit code 1) without an append cursor, and page cursors carry the number of records skipped before them (`counts.uninspected.skipped_before_cursor`). Without the flag, scanning still stops at the first such record. See ADR 0008.
+- Read Claude Code prompts sent while the assistant is responding (`attachment.type: queued_command`) as one user event, in the viewer and in legacy extraction.
+
+### Changed
+
+- Count Claude Code UI-state and request-metadata records (`mode`, `permission-mode`, `api-request-*`, `file-history-*`, `attachment` other than `queued_command`, and others listed in `docs/INPUT_FORMATS.en.md`) in the new `counts.excluded_known_type` instead of `counts.unknown`. They are no longer shown as empty events in `--scope all`. Unlisted types are still `unknown`.
+- `counts.uninspected.samples` now lists at most 8 records plus the one a scan stopped at; `counts.uninspected.records` is the exact total.
+- Claude Code user messages with a `framework` origin are now counted in `counts.framework_excluded`, so the number can be larger than before for the same transcript.
+
+### Fixed
+
+- `sessions` reads the Claude Code `cwd` even when the session id appears first on rows without a `cwd`, so `--cwd` finds recent Claude Code sessions again.
+- Set `message_origin` for Claude Code user messages from `origin.kind` (`human`, or `framework` for `auto-continuation` / `task-notification`) instead of always `unknown`.
 
 ### Security
 

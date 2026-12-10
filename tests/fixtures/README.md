@@ -26,6 +26,10 @@ Removed before publication:
 - UI-only records (`queue-operation`, `last-prompt`, `mode`, `atis-latch`)
 - all `attachment` records
 
+These removed record shapes (`queue-operation`, `queued_command` attachments, `mode`, and other
+UI-only types) are tested with small synthetic rows written inline in `tests/viewer_e2e.rs`,
+not with this sample.
+
 Replaced with deterministic placeholders:
 
 - personal names, email addresses
@@ -65,6 +69,9 @@ report it privately to the maintainer instead of opening a public issue.
 - credential / organization metadata
 - UI 専用 record（`queue-operation` / `last-prompt` / `mode` / `atis-latch`）
 - すべての `attachment` record
+
+削除した record の形（`queue-operation`、`queued_command` の `attachment`、`mode` などの UI 専用 type）は、
+このサンプルではなく、`tests/viewer_e2e.rs` に直接書いた小さな合成の行でテストしています。
 
 決定的なプレースホルダへ置換したもの:
 

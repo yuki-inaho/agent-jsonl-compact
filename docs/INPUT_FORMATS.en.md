@@ -20,7 +20,7 @@ add synthetic test fixtures and confirm that `just check` passes before acceptin
 | Format | Kept | Lost or limited |
 |---|---|---|
 | Codex CLI | `timestamp` / `ordinal` / `type` / `payload`, session_meta id/cwd, call_id, tool name, output | Encrypted reasoning bodies cannot be restored. Code-mode custom tools may be dropped by legacy extraction. Unknown `type` values become `unknown` |
-| Claude Code | `sessionId` / `uuid`, text/thinking/tool_use/tool_result in message.content, provenance of `isMeta` / `isCompactSummary` | The internal line format may change between releases. `attachment` and UI-only records are omitted by default. No Claude version is pinned |
+| Claude Code | `sessionId` / `uuid` / `cwd`, text/thinking/tool_use/tool_result in message.content, provenance of `isMeta` / `isCompactSummary`, `origin.kind` on user rows, prompts sent during a turn (`attachment.type: queued_command`) | The internal line format may change between releases. `attachment` records other than `queued_command` and UI-only records are omitted by default. No Claude version is pinned |
 | OpenCode run | NDJSON from `run --format json`, sessionID, text/reasoning/tool_use/tool_output parts | User prompts or model names absent from run JSONL are not invented. Databases are out of scope |
 | OpenCode 2.2.5 export | `info.id` / `info.title`, user text in `messages[*]`, assistant text/reasoning/tool content, tool state (completed/error/running/streaming), `time.created`, original JSON byte range/line/subevent | Unknown message/content types keep only a count and position, not a body. Databases, automatic `sessions` discovery, append monitoring, and export-completeness guarantees are out of scope. Whole-document reads are capped at 128 MiB |
 
@@ -33,6 +33,28 @@ bytes and an index of element positions. Metadata and tool-pair scans also re-re
 The `info` object is capped at 2 MiB and `info.id` at 512 bytes. Each element can produce at most
 256 events; exceeding that limit produces a partial result. Keep the file unchanged while reading.
 Reading the whole export does not prove that it contains the original session's complete history.
+
+The following was observed in Claude Code 2.1.319–2.1.341 transcripts and is locked in by synthetic tests.
+
+- A message's origin comes from `origin.kind` on each user row: `human` is `human`,
+  `auto-continuation` and `task-notification` are `framework`, and anything else or a missing value
+  is `unknown`. The turn-wide `turnOrigin` / `promptSource` fields are not used. `tool_result` rows
+  carry no `origin`.
+- A prompt sent while the assistant is responding is left as `attachment.type: queued_command` after
+  `queue-operation` rows (enqueue and remove). The viewer reads it as one user event whose text is
+  `attachment.prompt` (a string or an array of text blocks), with its origin from
+  `attachment.origin.kind`. Legacy extraction writes `human` as `kind: user` and `framework` as
+  `kind: injected` / `origin=framework`.
+- Leading `mode` / `permission-mode` rows carry `sessionId` but no `cwd`, so `sessions` reads `cwd`
+  from later rows independently of the session id.
+- `mode`, `permission-mode`, `session-owner`, `atis-latch`, `api-request`, `api-request-route`,
+  `api-request-blob`, `api-request-shape`, `data-flow-records`, `last-prompt`, `ai-title`, `agent-name`,
+  `queue-operation`, `system`, `file-history-snapshot`, `file-history-delta`, `tools-used`, `derived-from`,
+  `cost-state`, and `attachment` other than `queued_command` are known types without conversation. The
+  viewer counts them in `counts.excluded_known_type` and shows them in no scope. Unlisted types are
+  still `unknown`.
+- Tool results that read screenshots can make one line exceed 1 MiB. `--skip-uninspected` reads past
+  them ([ADR 0008](adr/0008-explicit-uninspected-skip.en.md)).
 
 Legacy extraction keeps `isMeta` as `injected` / `origin=framework` and `isCompactSummary` as
 `compacted` / `origin=compaction`. The viewer excludes both from hard scope. Extraction does not

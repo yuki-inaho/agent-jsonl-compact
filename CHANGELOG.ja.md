@@ -9,6 +9,19 @@
 ### 追加
 
 - OpenCode v2.2.5のセッションエクスポートJSONを `view` と `search` で読めるようにしました。user/assistantの発言、ツールの呼出しと結果、原文のバイト位置、固定ファイルのpage cursorに対応します。入力上限は128 MiBです。DBの直接読取り、エクスポートの自動探索、旧抽出、append cursorは対象外で、Desktop出力は未検証です。
+- `view` と `search` に `--skip-uninspected` を追加しました。`--max-record-bytes` を超えた記録を報告したまま、その後ろも走査します。結果は `partial`（終了コード1）のままでappend cursorは出ず、page cursorはそれより前で読み飛ばした件数を引き継ぎます（`counts.uninspected.skipped_before_cursor`）。指定しなければ、今までどおり最初の超過記録で走査を止めます。ADR 0008を参照してください。
+- Claude Codeでアシスタントの応答中に送った発言（`attachment.type: queued_command`）を、閲覧と旧抽出の両方でuserイベント1件として読むようにしました。
+
+### 変更
+
+- Claude Codeの画面の状態やAPI要求の記録（`mode`、`permission-mode`、`api-request-*`、`file-history-*`、`queued_command` 以外の `attachment` など。一覧は `docs/INPUT_FORMATS.md`）を、`counts.unknown` ではなく新しい `counts.excluded_known_type` に数えます。`--scope all` に本文の無いイベントとして出なくなりました。一覧に無いtypeは今までどおり `unknown` です。
+- `counts.uninspected.samples` は最大8件と、走査が止まった記録だけを出します。`counts.uninspected.records` は正確な総数です。
+- Claude Codeのuser発言で出所が `framework` のものを `counts.framework_excluded` に数えるため、同じ記録でも以前より数が増えることがあります。
+
+### 修正
+
+- Claude Codeで、session idが `cwd` の無い行に先に出る場合も `sessions` が `cwd` を読むようにし、`--cwd` で最近のClaude Codeのセッションを見つけられるようにしました。
+- Claude Codeのuser発言の `message_origin` を、常に `unknown` ではなく `origin.kind` から決めるようにしました（`human`、または `auto-continuation` / `task-notification` は `framework`）。
 
 ### セキュリティ
 

@@ -162,7 +162,7 @@ OpenCode v2 exportでは、位置は変換後ファイルではなく元のexpor
 | `source.byte_start` / `byte_end` | 元ログのバイト範囲（0始まり、終了位置のバイトは含まない）。v2 exportでは要素全体（comma/空白を含まない） |
 | `source.subevent_index` | 元ログの1行（v2 exportでは1要素）から複数イベントを取り出した場合の位置 |
 | `text_complete` | 表示本文が完全か |
-| `message_origin` | `human` / `framework` / `compaction` / `unknown`。roleがuserでもhumanとは限らない |
+| `message_origin` | `human` / `framework` / `compaction` / `unknown`。roleがuserでもhumanとは限らない。Claude Codeでは各user行の `origin.kind` で決め、`human` は `human`、`auto-continuation` / `task-notification` は `framework`、それ以外や欠落は `unknown` |
 
 ### 5. 続きや追記を読む（カーソル）
 
@@ -224,7 +224,15 @@ OpenCode v2 exportは固定JSONとして扱うため、append cursorを発行し
 - `--max-record-bytes`（既定1 MiB）を超える行は、`uninspected` として元ログの範囲だけを返します。
   `status: partial`、終了コード1となり、`append_cursor` は発行しません。メタデータの
   `counts.uninspected.samples[].retry_cursor` を使って、より大きい上限で同じ位置から再読できます。
-  OpenCode v2 exportでは各 `messages[*]` 要素が単位です。ファイル全体が128 MiBを超える場合は
+- `--skip-uninspected` を付けると、上限を超えた行を `uninspected` に記録したまま、その後ろも読みます。
+  結果は `partial`（終了コード1）のままで、`append_cursor` は出ず、`exhausted` は `false` です。
+  `counts.uninspected.records` は読み飛ばした総数、`samples` は先頭8件（走査が止まった行があればその行も）です。
+  1回で読み飛ばせるのは4,096行までで、超えると `counts.uninspected.skip_limit_reached: true` を返して止まります。
+  page cursorはこのモードと、それより前で読み飛ばした行数を引き継ぎ、続きのページは
+  `counts.uninspected.skipped_before_cursor` に出して `partial` のままになります。
+  フラグなしで作ったcursorに `--skip-uninspected` を付けると `filter_mismatch` です
+  （[ADR 0008](adr/0008-explicit-uninspected-skip.md)）。
+- OpenCode v2 exportでは各 `messages[*]` 要素が単位です。ファイル全体が128 MiBを超える場合は
   `export_too_large`、JSONや `info` / `messages` の形が不正な場合は `format_invalid`（いずれも終了コード1）です。
 - 入力行サイズと表示量の上限は別々です。表示本文を省略しただけなら `text_complete: false` となり、`partial` にはなりません。
 
@@ -272,6 +280,9 @@ OpenCode v2 exportは固定JSONとして扱うため、append cursorを発行し
 `partial` は、scan limit、未検査 record、
 不正 record、読取不能ファイル、読み取り中の変更など、確定できない範囲が残ることを示します。
 `counts.invalid` / `counts.uninspected` / `counts.context_dropped` と `scan` の各値を確認してください。
+`counts.unknown` は解釈できなかったイベント（`--scope all` では本文の無いイベントとして出ます）、
+`counts.excluded_known_type` はClaude Codeの画面の状態やAPI要求の記録など、会話を含まないと分かっている
+typeのイベントの数です。後者はどのscopeにも出ません。typeごとの件数は `scan.coverage` で確認できます。
 
 `sessions` の `scan` には `files_scanned`、`scan_limit`、`scan_limit_reached`、`entries_visited`、
 `scan_bytes`、`walk_errors`、`symlinks_skipped`、`limit_reason` が入ります。

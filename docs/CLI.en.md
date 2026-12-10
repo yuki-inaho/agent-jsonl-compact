@@ -164,7 +164,7 @@ export, positions refer to the original export JSON, never to a converted file.
 | `source.byte_start` / `byte_end` | raw byte range (0-based, end exclusive); for a v2 export, the element without comma/whitespace |
 | `source.subevent_index` | index when one raw line (or one v2 element) expands to multiple events |
 | `text_complete` | whether the displayed text is complete |
-| `message_origin` | `human` / `framework` / `compaction` / `unknown`. A user role is not necessarily human |
+| `message_origin` | `human` / `framework` / `compaction` / `unknown`. A user role is not necessarily human. For Claude Code it comes from each user row's `origin.kind`: `human` is `human`, `auto-continuation` / `task-notification` are `framework`, and anything else or a missing value is `unknown` |
 
 ### 5. Resume reads and read appends with cursors
 
@@ -232,7 +232,17 @@ The element at the cursor must also fit within `--max-record-bytes`; otherwise v
 - Lines larger than `--max-record-bytes` (default 1 MiB) are returned as `uninspected`
   with only their source range, `status: partial`, exit code 1, and no `append_cursor`. Use
   `counts.uninspected.samples[].retry_cursor` in metadata to re-read from the same
-  position with a larger limit. For an OpenCode v2 export, each `messages[*]` element is the
+  position with a larger limit.
+- With `--skip-uninspected`, over-limit lines are still recorded as `uninspected`, and reading
+  continues after them. The result stays `partial` (exit code 1), with no `append_cursor`
+  and `exhausted: false`. `counts.uninspected.records` is the total skipped; `samples` lists
+  the first 8 (plus the line a scan stopped at, if any). One run skips at most 4,096 lines;
+  past that it stops with `counts.uninspected.skip_limit_reached: true`. A page cursor carries
+  the mode and the number of lines skipped before it, and the next page reports that number as
+  `counts.uninspected.skipped_before_cursor` and stays `partial`. Adding `--skip-uninspected`
+  to a cursor issued without it is a `filter_mismatch`
+  ([ADR 0008](adr/0008-explicit-uninspected-skip.en.md)).
+- For an OpenCode v2 export, each `messages[*]` element is the
   unit. A whole document above 128 MiB is `export_too_large`; malformed JSON or an invalid
   `info` / `messages` shape is `format_invalid` (both exit code 1).
 - Input line and display limits are separate. Shortened display text sets
@@ -281,7 +291,10 @@ Extraction and viewer flags are separate. `view --format-out md` is an argument 
 `status` is `ok`, `partial`, or `error`. If a search exceeds its 30-second processing budget, `scan.search_timed_out` is `true` and the status is `partial`. `partial` means some range could not be confirmed:
 a scan limit, uninspected record, invalid record, unreadable file, or a source change during the
 read. Inspect `counts.invalid`, `counts.uninspected`, `counts.context_dropped`, and the `scan`
-values.
+values. `counts.unknown` counts events that could not be interpreted (`--scope all` shows them as
+events without text). `counts.excluded_known_type` counts events of types known to carry no
+conversation, such as Claude Code UI state and API request records; no scope shows them.
+`scan.coverage` has the count per type.
 
 For `sessions`, `scan` contains `files_scanned`, `scan_limit`, `scan_limit_reached`,
 `entries_visited`, `scan_bytes`, `walk_errors`, `symlinks_skipped`, and `limit_reason`.

@@ -62,7 +62,10 @@ run JSONLに含まれないユーザープロンプトやモデル名を推測�
 ```bash
 agent-jsonl-compact sessions --provider codex --cwd /path/to/repo --limit 20
 agent-jsonl-compact sessions --provider all --root /path/to/logs --output jsonl
+agent-jsonl-compact sessions --provider claude_code --cwd /path/to/repo
 ```
+
+providerの値は `codex` / `claude_code` / `opencode` / `all`（Claude Codeは `claude` ではなく `claude_code`）。
 
 `--cwd` はmetadataの完全一致。子ディレクトリを含める場合だけ `--cwd-children` を使う。
 開始時刻と最終event時刻を分けて読み、mtimeで実行中かどうかを判定しない。
@@ -168,6 +171,10 @@ cursorはUnixのfile generationを使い、非Unixでは明示拒否される。
 `--max-output-bytes` はstdoutとstderrの合計で既定32768、最小8192。
 `--max-record-bytes` は既定1 MiB。超過行はuninspected / partialとなる。
 `counts.uninspected.samples[].retry_cursor` を使い、上限を増やして同じ位置を読み直す。
+Claude Codeでは画面の画像を読んだツール結果の行が1 MiBを超えやすく、既定では最初の1行で走査が止まる。
+後ろの会話が必要なら `--skip-uninspected` を付ける。超過行を記録したまま後ろを読み、結果は `partial` のまま。
+読み飛ばした行の本文は検索されないので、「見つからない」を不在の根拠にしない。
+`counts.uninspected.records` が読み飛ばした数、続きのページでは `skipped_before_cursor` が前のページまでの数。
 形式が不明・混在のときは `--format` を明示する。autoの拒否を推測で回避しない。
 
 ## 7. 保存する
@@ -203,10 +210,15 @@ agent-jsonl-compact install-skills --codex-only   # または --claude-only
 既存ファイルは保持する。確認して置き換える場合だけ `--force` を指定する。
 symlinkで登録したスキルは上書きしない。
 
-## 既知の制約（2026-11-12）
+## 既知の制約（2026-11-12、2026-12-10 追記）
 
 - ローカルの `agent-jsonl-compact 0.5.1` は OpenCode v2 export の `search` が
   `status=partial selected=0` を返し、本文に存在する語（例: `60300152`）を検出できない。
   `view` も先頭付近だけを返すことがある。この場合は export JSON を Python で読み、
   `messages[*].text` と `content[*].text` を抽出するフォールバックを使う。
   抽出結果は `temp/` に置き、生ログを共有しない。
+- `0.5.1` 以前のバイナリでは、Claude Code 2.1.3xx の記録で次が起きる（2026-12-10 に修正、未リリース）。
+  `--skip-uninspected` が無く1 MiB超の行で検索が止まる。ターン中に送った発言（`queued_command`）が出ない。
+  `message_origin` が常に `unknown`。`sessions --cwd` がClaude Codeのセッションを見つけない。
+  画面の状態などの既知の記録が `counts.unknown` に数えられ、`--scope all` に空のイベントとして出る。
+  `--help` に `--skip-uninspected` があるかで新しい版かを確認する。
