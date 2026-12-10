@@ -11,6 +11,7 @@
 - OpenCode v2.2.5のセッションエクスポートJSONを `view` と `search` で読めるようにしました。user/assistantの発言、ツールの呼出しと結果、原文のバイト位置、固定ファイルのpage cursorに対応します。入力上限は128 MiBです。DBの直接読取り、エクスポートの自動探索、旧抽出、append cursorは対象外で、Desktop出力は未検証です。
 - `view` と `search` に `--skip-uninspected` を追加しました。`--max-record-bytes` を超えた記録を報告したまま、その後ろも走査します。結果は `partial`（終了コード1）のままでappend cursorは出ず、page cursorはそれより前で読み飛ばした件数を引き継ぎます（`counts.uninspected.skipped_before_cursor`）。指定しなければ、今までどおり最初の超過記録で走査を止めます。ADR 0008を参照してください。
 - Claude Codeでアシスタントの応答中に送った発言（`attachment.type: queued_command`）を、閲覧と旧抽出の両方でuserイベント1件として読むようにしました。
+- `sessions` に `--max-scan-file-bytes` と `--max-scan-bytes` を追加し、1ファイル（64 MiB）とproviderごとの探索全体（256 MiB）の読取り上限を明示的に上げられるようにしました。画像を含むClaude Codeの記録は64 MiBを超えることがあります。既定値は変わらず、使った値は `scan` に出ます。
 
 ### 変更
 

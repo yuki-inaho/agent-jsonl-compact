@@ -11,6 +11,7 @@ All notable changes to `agent-jsonl-compact` are recorded here.
 - Read OpenCode v2.2.5 session export JSON with `view` and `search`, including user/assistant messages, tool calls and results, original byte positions, and fixed-file page cursors. The input is capped at 128 MiB; database reads, automatic export discovery, legacy extraction, and append cursors are not supported. Desktop exports have not been tested.
 - Add `--skip-uninspected` to `view` and `search`. It continues scanning past records above `--max-record-bytes` while still reporting them; the result stays `partial` (exit code 1) without an append cursor, and page cursors carry the number of records skipped before them (`counts.uninspected.skipped_before_cursor`). Without the flag, scanning still stops at the first such record. See ADR 0008.
 - Read Claude Code prompts sent while the assistant is responding (`attachment.type: queued_command`) as one user event, in the viewer and in legacy extraction.
+- Add `--max-scan-file-bytes` and `--max-scan-bytes` to `sessions` to raise the per-file (64 MiB) and per-provider total (256 MiB) read limits explicitly. Claude Code transcripts with images can exceed 64 MiB. The defaults are unchanged, and the values used are reported in `scan`.
 
 ### Changed
 

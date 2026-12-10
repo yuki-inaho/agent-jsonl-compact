@@ -66,6 +66,8 @@ agent-jsonl-compact sessions --provider claude_code --cwd /path/to/repo
 ```
 
 providerの値は `codex` / `claude_code` / `opencode` / `all`（Claude Codeは `claude` ではなく `claude_code`）。
+1ファイル64 MiB・探索全体256 MiBを超えると読まずに `partial` になる。画像を含むClaude Codeの記録は64 MiBを
+超えやすいので、見つからないときは `--max-scan-file-bytes` / `--max-scan-bytes` で上限を明示的に上げて再実行する。
 
 `--cwd` はmetadataの完全一致。子ディレクトリを含める場合だけ `--cwd-children` を使う。
 開始時刻と最終event時刻を分けて読み、mtimeで実行中かどうかを判定しない。

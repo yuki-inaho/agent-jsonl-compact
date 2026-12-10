@@ -67,7 +67,11 @@ agent-jsonl-compact sessions --provider all --root ~/.claude/projects --output j
   `symlinks_skipped` and makes the result `status: partial` (`scan_symlink`) because the target
   was not inspected. A root supplied as a symlink to a directory is followed.
 - A file above 64 MiB is skipped as `scan_file_bytes`; a scan above 256 MiB stops as `scan_bytes`.
-  Both are `status: partial`.
+  Both are `status: partial`. Claude Code transcripts with images can exceed 64 MiB. Raise the limits
+  explicitly with `--max-scan-file-bytes` (per file) and `--max-scan-bytes` (whole scan per provider);
+  the defaults do not change. The values used appear in the metadata as `scan.max_scan_file_bytes` and
+  `scan.max_scan_bytes`. `scan.limit_reason` holds only the first reason hit, so check counts such as
+  `files_scanned` as well when the result is `partial`.
 - If `--scan-limit` (default 10000) is reached, the result reports `status: partial` and
   the unscanned remainder.
 - `--session` matches only the requested session id, so an unrelated duplicate does not block a

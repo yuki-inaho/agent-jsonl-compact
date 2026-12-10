@@ -69,7 +69,11 @@ agent-jsonl-compact sessions --provider all --root ~/.claude/projects --output j
   `status: partial`（`scan_symlink`）として未確認範囲を残します。root 自体がディレクトリへの
   symlink の場合は辿ります。
 - 1ファイルが64 MiBを超える場合は `scan_file_bytes`、探索全体が256 MiBを超える場合は
-  `scan_bytes` で `status: partial` になります。
+  `scan_bytes` で `status: partial` になります。画像を含むClaude Codeの記録は64 MiBを超えることがあります。
+  その場合は `--max-scan-file-bytes`（1ファイル）と `--max-scan-bytes`（providerごとの探索全体）で上限を
+  明示的に上げます。既定値は変わりません。使った値はメタデータの `scan.max_scan_file_bytes` /
+  `scan.max_scan_bytes` に出ます。`scan.limit_reason` は最初に当たった理由だけなので、
+  `partial` のときは `files_scanned` などの件数もあわせて確認してください。
 - `--scan-limit`（既定10000）に達した場合は、未走査の範囲が残っていることを `status: partial` で示します。
 - `--session` は要求した session id だけを照合するため、無関係な重複 id があっても一意な
   対象は解決できます。`sessions` 一覧は完全走査で重複 id があれば `session_ambiguous` です。
