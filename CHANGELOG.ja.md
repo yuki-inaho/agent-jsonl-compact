@@ -4,7 +4,18 @@
 
 `agent-jsonl-compact` の主な変更を記録します。英語版を正本とし、本書は日本語版です。
 
-## 未リリース
+## 0.6.0 — 2026-12-10
+
+Source release date: **2026-12-10**（固定のリリース日。build 時刻ではありません）。
+
+### Breaking
+
+同じ入力に対する既存コマンドの出力が変わります。query schema、cursor の版、フラグ、終了コードは変わらず、0.5.1 が発行した page cursor も使えます。
+
+- 画像などのbase64のデータ本体を、読みながら外すようにしました（キーが `data` / `base64` でbase64の文字だけの値と、`data:<type>;base64,` のdata URL。4 KiB以上）。`--max-record-bytes` は外した後の大きさに適用するため、画面の画像を含むClaude CodeやCodexの行も `uninspected` にならず全文を読めます。これが原因で `partial` だった結果は `ok` になることがあります。画像は今までどおり `[image]` と表示し、本文に書かれたdata URLは `data:<type>;base64,[base64 omitted: N bytes]` と表示します。外した数とbyte数は `counts.base64_omitted` に出ます。ADR 0009を参照してください。**移行:** データ本体が必要なら、`source.byte_start`〜`byte_end` で元のファイルを読みます。
+- Claude Codeの画面の状態やAPI要求の記録（`mode`、`permission-mode`、`api-request-*`、`file-history-*`、`queued_command` 以外の `attachment` など。一覧は `docs/INPUT_FORMATS.md`）を、`counts.unknown` ではなく新しい `counts.excluded_known_type` に数えます。`--scope all` に本文の無いイベントとして出なくなりました。一覧に無いtypeは今までどおり `unknown` です。**移行:** これらの記録は `counts.excluded_known_type` と `scan.coverage` で確認します。
+- `counts.uninspected.samples` は最大8件と、走査が止まった記録だけを出します。`counts.uninspected.records` は正確な総数です。**移行:** 件数は `records`、読み直しは `samples[].retry_cursor` を使います。
+- Claude Codeのuser発言で出所が `framework` のものを `counts.framework_excluded` に数え、`message_origin` を `origin.kind` から決めます（修正の項を参照）。**移行:** これらの件数は同じ版の結果どうしで比べます。
 
 ### 追加
 
@@ -15,10 +26,7 @@
 
 ### 変更
 
-- 画像などのbase64のデータ本体を、読みながら外すようにしました（キーが `data` / `base64` でbase64の文字だけの値と、`data:<type>;base64,` のdata URL。4 KiB以上）。`--max-record-bytes` は外した後の大きさに適用するため、画面の画像を含むClaude CodeやCodexの行も `uninspected` にならず全文を読めます。画像は今までどおり `[image]` と表示し、外した数とbyte数は `counts.base64_omitted` に出ます。ADR 0009を参照してください。
-- Claude Codeの画面の状態やAPI要求の記録（`mode`、`permission-mode`、`api-request-*`、`file-history-*`、`queued_command` 以外の `attachment` など。一覧は `docs/INPUT_FORMATS.md`）を、`counts.unknown` ではなく新しい `counts.excluded_known_type` に数えます。`--scope all` に本文の無いイベントとして出なくなりました。一覧に無いtypeは今までどおり `unknown` です。
-- `counts.uninspected.samples` は最大8件と、走査が止まった記録だけを出します。`counts.uninspected.records` は正確な総数です。
-- Claude Codeのuser発言で出所が `framework` のものを `counts.framework_excluded` に数えるため、同じ記録でも以前より数が増えることがあります。
+- 同梱の `agent-jsonl-compact-reader` スキルに、新しいオプションと件数の説明を加え、0.5.1 以前の版の不具合を既知の制約として載せました。
 
 ### 修正
 
