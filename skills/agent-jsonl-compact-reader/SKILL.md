@@ -39,9 +39,7 @@ agent-jsonl-compact --version
 無ければ「7. 保存する」の抽出を使う。導入や更新は
 [配布元README](https://github.com/yuki-inaho/agent-jsonl-compact#readme) に従う。
 スキルを読むだけでインストール済みのコマンドを更新しない。
-`view` があってもOpenCode v2 exportに対応するとは限らない。公開タグ `v0.5.1` は非対応で、
-[対応追加後のビルド](https://github.com/yuki-inaho/agent-jsonl-compact/pull/15)が必要。
-配布版の変更履歴で対応を確認し、未配布なら配布元READMEの開発手順に従ってソースからビルドする。
+`view` があってもOpenCode v2 exportに対応するとは限らない。公開タグでは `v0.6.0` 以降が対応し、`v0.5.1` 以前は非対応。
 版番号が同じ開発ビルドもあるため、次の `source_commit` も確認する。
 `version` サブコマンドがあれば `version --output json` で版・source date・schema・
 `source_commit`（取得不能なら `unknown`）を記録する。`source_commit_dirty=true` のバイナリは
@@ -214,8 +212,7 @@ symlinkで登録したスキルは上書きしない。
 
 ## 既知の制約（2026-12-10 時点）
 
-以下は `0.5.1` 以前のバイナリ（公開タグと、2026-12-10 より前の開発ビルド）で起きる。
-2026-12-10 以降のビルドで修正済みだが、未リリース。
+以下は `0.5.1` 以前のバイナリで起きる。`0.6.0` で修正した。
 `--help` に `--skip-uninspected` があり、メタデータに `counts.base64_omitted` があれば修正後の版。
 
 - 画像などのbase64を含む行やOpenCode v2 exportの要素が `--max-record-bytes` を超え、そこで走査が止まる。

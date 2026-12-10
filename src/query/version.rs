@@ -1,7 +1,7 @@
 //! Single source of release metadata: semver comes from Cargo, the release date is a fixed
 //! reproducible source date (never a build timestamp).
 
-pub const SOURCE_RELEASE_DATE: &str = "2026-10-28";
+pub const SOURCE_RELEASE_DATE: &str = "2026-12-10";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Commit whose source produced this binary. `unknown` when the build had no Git metadata.
 pub const SOURCE_COMMIT: &str = match option_env!("AJC_SOURCE_COMMIT") {
@@ -48,7 +48,7 @@ mod tests {
     #[test]
     fn version_matches_cargo_and_date_is_fixed() {
         assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
-        assert_eq!(super::SOURCE_RELEASE_DATE, "2026-10-28");
+        assert_eq!(super::SOURCE_RELEASE_DATE, "2026-12-10");
         assert!(
             super::SOURCE_COMMIT == "unknown"
                 || matches!(super::SOURCE_COMMIT.len(), 40 | 64)

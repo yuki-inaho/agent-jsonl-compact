@@ -3357,7 +3357,7 @@ fn a11_version_consistency() {
     let json = ok(&sandbox, &["version", "--output", "json"]);
     let value: Value = serde_json::from_str(json.stdout.trim()).unwrap();
     assert_eq!(value["version"].as_str(), Some(cargo_version));
-    assert_eq!(value["source_release_date"].as_str(), Some("2026-10-28"));
+    assert_eq!(value["source_release_date"].as_str(), Some("2026-12-10"));
     let source_commit = value["source_commit"].as_str().unwrap_or_default();
     assert!(
         source_commit == "unknown"
@@ -3377,7 +3377,7 @@ fn a11_version_consistency() {
         changelog.contains(cargo_version),
         "CHANGELOG must mention {cargo_version}"
     );
-    assert!(changelog.contains("2026-10-28"));
+    assert!(changelog.contains("2026-12-10"));
     let cargo_toml =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     assert!(cargo_toml.contains(&format!("version = \"{cargo_version}\"")));
