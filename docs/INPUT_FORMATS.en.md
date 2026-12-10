@@ -53,8 +53,11 @@ The following was observed in Claude Code 2.1.319–2.1.341 transcripts and is l
   `cost-state`, and `attachment` other than `queued_command` are known types without conversation. The
   viewer counts them in `counts.excluded_known_type` and shows them in no scope. Unlisted types are
   still `unknown`.
-- Tool results that read screenshots can make one line exceed 1 MiB. `--skip-uninspected` reads past
-  them ([ADR 0008](adr/0008-explicit-uninspected-skip.en.md)).
+- Tool results that read screenshots write the image twice as base64 (`source.data` and
+  `toolUseResult.file.base64`), so one line can exceed 1 MiB. The viewer drops these payloads while reading and
+  keeps siblings such as `media_type` ([ADR 0009](adr/0009-omit-base64-payloads.en.md)); Codex `image_url` data URLs
+  are handled the same way. Lines that exceed the limit for other reasons can be read past with
+  `--skip-uninspected` ([ADR 0008](adr/0008-explicit-uninspected-skip.en.md)).
 
 Legacy extraction keeps `isMeta` as `injected` / `origin=framework` and `isCompactSummary` as
 `compacted` / `origin=compaction`. The viewer excludes both from hard scope. Extraction does not

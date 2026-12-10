@@ -171,9 +171,9 @@ cursorはUnixのfile generationを使い、非Unixでは明示拒否される。
 | 2 | 引数・query構文不正・`cursor_too_large`。指定を修正する |
 
 `--max-output-bytes` はstdoutとstderrの合計で既定32768、最小8192。
-`--max-record-bytes` は既定1 MiB。超過行はuninspected / partialとなる。
+`--max-record-bytes` は既定1 MiB。画像などのbase64の本体は読みながら外し（`counts.base64_omitted`）、
+外した後の大きさに上限を適用する。画像は `[image]` と表示される。それでも超える行はuninspected / partialとなる。
 `counts.uninspected.samples[].retry_cursor` を使い、上限を増やして同じ位置を読み直す。
-Claude Codeでは画面の画像を読んだツール結果の行が1 MiBを超えやすく、既定では最初の1行で走査が止まる。
 後ろの会話が必要なら `--skip-uninspected` を付ける。超過行を記録したまま後ろを読み、結果は `partial` のまま。
 読み飛ばした行の本文は検索されないので、「見つからない」を不在の根拠にしない。
 `counts.uninspected.records` が読み飛ばした数、続きのページでは `skipped_before_cursor` が前のページまでの数。
@@ -223,4 +223,5 @@ symlinkで登録したスキルは上書きしない。
   `--skip-uninspected` が無く1 MiB超の行で検索が止まる。ターン中に送った発言（`queued_command`）が出ない。
   `message_origin` が常に `unknown`。`sessions --cwd` がClaude Codeのセッションを見つけない。
   画面の状態などの既知の記録が `counts.unknown` に数えられ、`--scope all` に空のイベントとして出る。
-  `--help` に `--skip-uninspected` があるかで新しい版かを確認する。
+  `--help` に `--skip-uninspected` があるかで新しい版かを確認する。base64の本体を外すのはさらに後の版で、
+  メタデータに `counts.base64_omitted` があれば対応している。

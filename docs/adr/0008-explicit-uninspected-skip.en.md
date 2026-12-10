@@ -24,7 +24,7 @@ later conversation. A larger limit works, but users cannot know the needed value
 | A. An explicit `--skip-uninspected` that keeps recording over-limit lines and continues scanning | Leaves the default contract unchanged and matches the requirement that a later explicit skip record its ranges separately and exclude them from completeness claims. **Chosen** |
 | B. Continue scanning by default | No flag needed, but it breaks the default contract (rows after an over-limit line are not treated as processed) |
 | C. Raise the default limit | The needed value depends on the number of images, so any value can still stop a scan; it also raises the per-line memory limit |
-| D. Skip only the base64 images inside an over-limit line and read its text | Needs partial parsing of over-limit lines and changes the reader design that never parses them (N01). Deferred |
+| D. Skip only the base64 images inside an over-limit line and read its text | Needs partial parsing of over-limit lines and changes the reader design that never parses them (N01). Deferred (later implemented by [ADR 0009](0009-omit-base64-payloads.en.md), which drops base64 payloads while reading) |
 
 ## 3. Decision
 

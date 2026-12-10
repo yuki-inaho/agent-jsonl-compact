@@ -15,6 +15,7 @@ Add each new ADR as `NNNN-*.md` (Japanese) and `NNNN-*.en.md` (English); see [AD
 | [0006](0006-safe-installation-and-storage.en.md) | Dependency updates, MSRV, safe storage and installation | Implemented locally | [Japanese](0006-safe-installation-and-storage.md) |
 | [0007](0007-untrusted-log-evidence.en.md) | Untrusted log evidence, normalization/pairing/cursor/discovery/display resource boundaries | Implemented locally | [Japanese](0007-untrusted-log-evidence.md) |
 | [0008](0008-explicit-uninspected-skip.en.md) | Explicitly skipping over-limit records with `--skip-uninspected` | Implemented locally | [Japanese](0008-explicit-uninspected-skip.md) |
+| [0009](0009-omit-base64-payloads.en.md) | Omitting base64 payloads such as images while reading | Implemented locally | [Japanese](0009-omit-base64-payloads.md) |
 
 ## English summaries of existing ADRs
 
