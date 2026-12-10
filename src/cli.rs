@@ -205,6 +205,10 @@ pub struct SharedQueryArgs {
     /// 1レコードの処理上限byte。
     #[arg(long = "max-record-bytes")]
     pub max_record_bytes: Option<u64>,
+
+    /// 上限を超えたレコードを読み飛ばして走査を続けます。結果はpartial(rc1)のままです。
+    #[arg(long = "skip-uninspected")]
+    pub skip_uninspected: bool,
 }
 
 #[derive(Debug, Clone, clap::Args)]

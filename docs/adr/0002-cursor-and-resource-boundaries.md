@@ -94,6 +94,8 @@ subevent index は**一意・安定・raw 順**であればよく、可視集合
   `status: partial` / rc1、`append_cursor` は発行しない。`counts.uninspected.samples[].retry_cursor`
   が**実際に拒否した位置**を指し、より大きい上限で同じ raw 開始位置から再読できる
   （`a09_budgets_record_limit_and_retry`, `f07_retry_cursor_reads_rejected_row_without_prefix`）。
+- 明示オプション `--skip-uninspected` を付けたときだけ、超過行を記録したまま後ろも走査する。応答は partial のままで、
+  読み飛ばした件数は page cursor に引き継ぐ（[ADR 0008](0008-explicit-uninspected-skip.md)）。
 - 未終端の末尾は `pending_tail: true` として待機扱いにし、途中の不正行とは区別する。
 
 ### 出力側（budget）

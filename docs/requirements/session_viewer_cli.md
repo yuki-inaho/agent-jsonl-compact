@@ -173,7 +173,7 @@ metadataには、filter条件、走査した範囲、取得時の末尾境界、
 
 - 各queryは開始時のfile末尾を固定し、完全なJSONL行までを対象にする。追記中の未完末尾は待機／pendingとして示し、途中の不正行とは区別する。
 - **page cursor**は固定snapshot内の続き。**append cursor**は末尾まで走査した時点の完全行末から、その後の追記を読む位置。途中ページだけでappend cursorを発行せず、未読の過去eventを飛ばさない。
-- 入力上限超過等の未検査recordがあれば、そこを処理したことにしてappend cursorを前進させない。拒否位置の再試行cursorを返す。明示的なskipを後から実装する場合は、skip範囲を別記録にして完全性の主張から除く。
+- 入力上限超過等の未検査recordがあれば、そこを処理したことにしてappend cursorを前進させない。拒否位置の再試行cursorを返す。明示的なskipを後から実装する場合は、skip範囲を別記録にして完全性の主張から除く（`--skip-uninspected` として実装。[ADR 0008](../adr/0008-explicit-uninspected-skip.md)）。
 - cursorはsource世代、byte／必要なsubevent位置、意味的filter・scope／schema profile、境界anchorを識別する。cursor内のfilterを再利用し、繰返し指定された条件に矛盾があれば拒否する。tail・件数・表示budgetは選択結果の表示条件として分け、tail表示後でも同じfilterで追記を読めるようにする。別filterは先頭から再評価する。
 - 1 raw recordが複数eventへ展開される場合、page cursorは**raw行の開始byte＋次のsubevent index**を保存できること。上限がrawの途中に当たっても、次のページで未出力subeventを飛ばさず、既出eventを再送しない。append cursorはそのraw内を全て走査した後の完全行末だけを使う。event本文の表示cutは当該eventの消費と区別し、`event_id`で再読可能にする。
 - source置換・切詰め・境界anchor不一致では`cursor_invalid`として停止し、暗黙の先頭再読や別file追従をしない。

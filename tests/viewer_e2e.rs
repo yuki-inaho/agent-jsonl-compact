@@ -2020,10 +2020,9 @@ fn a09_budgets_record_limit_and_retry() {
     // The event after the huge row is still NOT claimed as processed.
     assert!(!out.events().iter().any(|e| ev_text(e) == "after huge"));
 
-    // 0.3 MVP has no explicit skip: the flag is rejected by clap as a usage error (rc2), so
-    // there is no structured metadata to inspect — the contract is the exit code and a bounded
-    // non-empty diagnostic, not a JSON row.
-    let rejected = run(
+    // Skipping is explicit (ADR 0008): only `--skip-uninspected` reads past the rejected row,
+    // and the response stays partial with the same uninspected range and retry cursor.
+    let skipped = run(
         &sandbox,
         &[
             "view",
@@ -2034,15 +2033,19 @@ fn a09_budgets_record_limit_and_retry() {
             "jsonl",
         ],
     );
-    assert_eq!(rejected.code, 2, "{rejected:#?}");
-    assert!(
-        !rejected.stderr.trim().is_empty() && rejected.stderr.len() < 2048,
-        "clap usage error must be a bounded diagnostic: {rejected:#?}"
+    assert_eq!(
+        skipped.code, 1,
+        "explicit skip is still partial rc1: {skipped:#?}"
     );
-    assert!(
-        rejected.stdout.trim().is_empty(),
-        "rc2 argument error must not emit partial JSONL on stdout: {rejected:#?}"
+    let skipped_meta = skipped.metadata();
+    assert_eq!(status(&skipped_meta), "partial");
+    assert_eq!(
+        skipped_meta["counts"]["uninspected"]["samples"][0]["raw_line"].as_u64(),
+        Some(3)
     );
+    assert!(skipped_meta["append_cursor"].as_str().is_none());
+    assert!(skipped.events().iter().any(|e| ev_text(e) == "after huge"));
+    // Without the flag the default contract above is unchanged.
     assert!(!out.events().iter().any(|e| ev_text(e) == "after huge"));
 
     // Raise the record limit: the omitted record is read from its original range.
@@ -2303,6 +2306,365 @@ fn a09_budgets_record_limit_and_retry() {
     assert!(
         meta["not_rendered"]["primary_events"].as_u64().unwrap() >= 1,
         "at least one known unrendered record must be declared: {meta:#?}"
+    );
+}
+
+/// Codex session whose messages are interleaved with `huge` rows above a 4 KiB record cap.
+fn d1_file(sandbox: &Sandbox, name: &str, texts: &[&str]) -> std::path::PathBuf {
+    let mut body = line(&codex_session_meta("d1", "/repoA", "2026-10-01T00:00:00Z"));
+    for (index, text) in texts.iter().enumerate() {
+        let ts = format!("2026-10-01T00:00:{:02}Z", index + 1);
+        let text = if *text == "HUGE" {
+            "z".repeat(8_192)
+        } else {
+            text.to_string()
+        };
+        body.push_str(&line(&codex_message("user", &text, &ts, None)));
+    }
+    sandbox.write(name, &body)
+}
+
+#[test]
+fn d1_skip_uninspected_reads_rows_after_oversized_record() {
+    let sandbox = Sandbox::new();
+    let input = d1_file(&sandbox, "d1.jsonl", &["before", "HUGE", "after huge"]);
+    let out = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            input.to_str().unwrap(),
+            "--max-record-bytes",
+            "4096",
+            "--skip-uninspected",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(out.code, 1, "skipping keeps the response partial: {out:#?}");
+    let meta = out.metadata();
+    assert_eq!(status(&meta), "partial");
+    let texts: Vec<String> = out
+        .events()
+        .iter()
+        .map(|e| ev_text(e).to_string())
+        .collect();
+    assert_eq!(texts, vec!["before", "after huge"], "{out:#?}");
+    assert_eq!(count_field(&meta, &["counts", "uninspected"], "records"), 1);
+    let sample = &meta["counts"]["uninspected"]["samples"][0];
+    assert_eq!(sample["raw_line"].as_u64(), Some(3));
+    assert!(sample["retry_cursor"].as_str().is_some(), "{meta:#?}");
+    assert!(meta["append_cursor"].as_str().is_none(), "{meta:#?}");
+    assert_eq!(meta["exhausted"].as_bool(), Some(false));
+
+    // Many skipped rows: the total is exact, the samples stay bounded like `invalid`.
+    let mut texts = vec!["first"];
+    texts.extend(std::iter::repeat_n("HUGE", 12));
+    texts.push("last");
+    let many = d1_file(&sandbox, "d1-many.jsonl", &texts);
+    let out = run(
+        &sandbox,
+        &[
+            "search",
+            "-i",
+            many.to_str().unwrap(),
+            "--query",
+            "last",
+            "--max-record-bytes",
+            "4096",
+            "--skip-uninspected",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(out.code, 1, "{out:#?}");
+    let meta = out.metadata();
+    assert_eq!(out.events().len(), 1);
+    assert_eq!(ev_text(&out.events()[0]), "last");
+    assert_eq!(
+        count_field(&meta, &["counts", "uninspected"], "records"),
+        12
+    );
+    assert_eq!(
+        meta["counts"]["uninspected"]["samples"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+}
+
+#[test]
+fn d1_skip_uninspected_page_cursor_keeps_partial_and_mode() {
+    let sandbox = Sandbox::new();
+    let input = d1_file(
+        &sandbox,
+        "d1-pages.jsonl",
+        &["before", "HUGE", "after one", "after two"],
+    );
+    let path = input.to_str().unwrap();
+    let first = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--max-record-bytes",
+            "4096",
+            "--skip-uninspected",
+            "--limit",
+            "2",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(first.code, 1, "{first:#?}");
+    let first_events = first.events();
+    let texts: Vec<&str> = first_events.iter().map(ev_text).collect();
+    assert_eq!(texts, vec!["before", "after one"]);
+    let meta = first.metadata();
+    assert_eq!(count_field(&meta, &["counts", "uninspected"], "records"), 1);
+    assert_eq!(
+        count_field(&meta, &["counts", "uninspected"], "skipped_before_cursor"),
+        0
+    );
+    let cursor = meta["page_cursor"]
+        .as_str()
+        .expect("page cursor past the skipped row")
+        .to_string();
+
+    // The flag is inherited; the earlier skip keeps the continuation partial.
+    let second = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--max-record-bytes",
+            "4096",
+            "--cursor",
+            &cursor,
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(second.code, 1, "{second:#?}");
+    let second_events = second.events();
+    let texts: Vec<&str> = second_events.iter().map(ev_text).collect();
+    assert_eq!(texts, vec!["after two"]);
+    let meta = second.metadata();
+    assert_eq!(status(&meta), "partial");
+    assert_eq!(count_field(&meta, &["counts", "uninspected"], "records"), 0);
+    assert_eq!(
+        count_field(&meta, &["counts", "uninspected"], "skipped_before_cursor"),
+        1
+    );
+    assert_eq!(meta["exhausted"].as_bool(), Some(false));
+    assert!(meta["append_cursor"].as_str().is_none(), "{meta:#?}");
+
+    // Repeating the same flag does not conflict.
+    let repeated = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--max-record-bytes",
+            "4096",
+            "--skip-uninspected",
+            "--cursor",
+            &cursor,
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(repeated.code, 1, "{repeated:#?}");
+    assert_eq!(repeated.events().len(), 1);
+
+    // A cursor issued without the flag must not silently switch to skipping.
+    let plain = d1_file(&sandbox, "d1-plain.jsonl", &["one", "two", "three"]);
+    // Nothing skipped: an append cursor is issued and remembers the mode, so repeating the
+    // same flag with it is not a conflict.
+    let skip_plain = ok(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            plain.to_str().unwrap(),
+            "--skip-uninspected",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let append = skip_plain.metadata()["append_cursor"]
+        .as_str()
+        .expect("append cursor when nothing was skipped")
+        .to_string();
+    ok(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            plain.to_str().unwrap(),
+            "--skip-uninspected",
+            "--after-cursor",
+            &append,
+            "--output",
+            "jsonl",
+        ],
+    );
+    let plain_first = ok(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            plain.to_str().unwrap(),
+            "--limit",
+            "1",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let plain_cursor = plain_first.metadata()["page_cursor"]
+        .as_str()
+        .expect("page cursor")
+        .to_string();
+    let conflict = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            plain.to_str().unwrap(),
+            "--skip-uninspected",
+            "--cursor",
+            &plain_cursor,
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(conflict.code, 1, "{conflict:#?}");
+    let meta = conflict.metadata();
+    assert_eq!(meta["error"]["type"].as_str(), Some("cursor_invalid"));
+    assert_eq!(meta["error"]["reason"].as_str(), Some("filter_mismatch"));
+}
+
+#[test]
+fn d1_skip_limit_stops_with_resumable_sample() {
+    // One response skips at most 4,096 rows; the row it stops at must stay resumable.
+    let sandbox = Sandbox::new();
+    let mut body = line(&codex_message(
+        "user",
+        "first",
+        "2026-10-01T00:00:00Z",
+        None,
+    ));
+    let wide = codex_message("user", &"w".repeat(400), "2026-10-01T00:00:01Z", None);
+    for _ in 0..4_097 {
+        body.push_str(&line(&wide));
+    }
+    body.push_str(&line(&codex_message(
+        "user",
+        "last",
+        "2026-10-01T00:00:02Z",
+        None,
+    )));
+    let input = sandbox.write("d1-limit.jsonl", &body);
+    let path = input.to_str().unwrap();
+    let out = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--format",
+            "codex",
+            "--max-record-bytes",
+            "256",
+            "--skip-uninspected",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    let meta = out.metadata();
+    assert_eq!(meta["counts"]["uninspected"]["skip_limit_reached"], true);
+    assert_eq!(
+        count_field(&meta, &["counts", "uninspected"], "records"),
+        4_097
+    );
+    assert!(!out.events().iter().any(|e| ev_text(e) == "last"));
+    let samples = meta["counts"]["uninspected"]["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 9);
+    let stop = samples.last().unwrap();
+    assert_eq!(stop["raw_line"].as_u64(), Some(4_098));
+    let retry = stop["retry_cursor"]
+        .as_str()
+        .expect("resumable stop")
+        .to_string();
+
+    let resumed = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--max-record-bytes",
+            "256",
+            "--cursor",
+            &retry,
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(resumed.code, 1, "{}", resumed.stderr);
+    let resumed_events = resumed.events();
+    let texts: Vec<&str> = resumed_events.iter().map(ev_text).collect();
+    assert_eq!(texts, vec!["last"]);
+    let meta = resumed.metadata();
+    assert_eq!(
+        count_field(&meta, &["counts", "uninspected"], "skipped_before_cursor"),
+        4_096
+    );
+    assert_eq!(count_field(&meta, &["counts", "uninspected"], "records"), 1);
+
+    // Without the mode, the retry cursor still needs a larger limit at the rejected row.
+    let plain = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--format",
+            "codex",
+            "--max-record-bytes",
+            "256",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let plain_retry = plain.metadata()["counts"]["uninspected"]["samples"][0]["retry_cursor"]
+        .as_str()
+        .expect("retry cursor")
+        .to_string();
+    let same_cap = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            path,
+            "--max-record-bytes",
+            "256",
+            "--cursor",
+            &plain_retry,
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(same_cap.code, 1);
+    let meta = same_cap.metadata();
+    assert_eq!(
+        meta["error"]["reason"].as_str(),
+        Some("offset_out_of_range")
     );
 }
 

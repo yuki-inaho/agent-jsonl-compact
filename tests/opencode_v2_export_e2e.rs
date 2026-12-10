@@ -1308,3 +1308,57 @@ fn t11_pair_budget_and_uninspected_ranges_are_not_reported_as_pending() {
         "over-limit result must be unknown_pair, not pending: {meta:#?}"
     );
 }
+
+#[test]
+fn t_skip_uninspected_reads_message_after_oversized_element() {
+    let sandbox = Sandbox::new();
+    let body = export_text(
+        vec![
+            user("m1", "before", 1_700_000_000_000),
+            user("m2", &"y".repeat(600), 1_700_000_001_000),
+            user("m3", "after the oversized element", 1_700_000_002_000),
+        ],
+        "ses_skip",
+        true,
+    );
+    let path = write(&sandbox, "skip.json", &body);
+    let stopped = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            &path,
+            "--max-record-bytes",
+            "300",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(stopped.code, 1, "{stopped:#?}");
+    assert!(!stopped
+        .events()
+        .iter()
+        .any(|e| ev_text(e) == "after the oversized element"));
+
+    let skipped = run(
+        &sandbox,
+        &[
+            "view",
+            "-i",
+            &path,
+            "--max-record-bytes",
+            "300",
+            "--skip-uninspected",
+            "--output",
+            "jsonl",
+        ],
+    );
+    assert_eq!(skipped.code, 1, "still partial: {skipped:#?}");
+    let meta = skipped.metadata();
+    assert_eq!(status(&meta), "partial");
+    assert_eq!(count_field(&meta, &["counts", "uninspected"], "records"), 1);
+    let skipped_events = skipped.events();
+    let texts: Vec<&str> = skipped_events.iter().map(ev_text).collect();
+    assert_eq!(texts, vec!["before", "after the oversized element"]);
+    assert!(meta["append_cursor"].as_str().is_none());
+}
