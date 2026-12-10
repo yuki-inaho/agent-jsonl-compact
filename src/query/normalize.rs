@@ -865,6 +865,21 @@ fn codex_drafts(object: &Map<String, Value>) -> Vec<Draft> {
 /// meta-marked one). Tool blocks keep their kind in both cases: dropping a `tool_result` block
 /// because the row was framework-injected would make `--with-pair` report a result that exists
 /// as missing.
+/// Provenance from a Claude Code `origin` object (`{"kind": ...}`), as written on user rows
+/// and on `queued_command` attachments. Unrecognised or missing values stay `Unknown`; the
+/// turn-wide `turnOrigin` / `promptSource` fields are deliberately not used.
+fn claude_origin(origin: Option<&Value>) -> Origin {
+    match origin
+        .and_then(Value::as_object)
+        .and_then(|o| o.get("kind"))
+        .and_then(Value::as_str)
+    {
+        Some("human") => Origin::Human,
+        Some("auto-continuation" | "task-notification") => Origin::Framework,
+        _ => Origin::Unknown,
+    }
+}
+
 fn claude_block_draft(
     record_type: &str,
     ts: Option<&str>,
@@ -1007,6 +1022,13 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
             } else {
                 Role::Assistant
             };
+            // Only a user row's own `origin.kind` is positive provenance. Absence of injection
+            // flags is not evidence of a human author, and assistant rows carry no such field.
+            let origin = if role == Role::User {
+                claude_origin(object.get("origin"))
+            } else {
+                Origin::Unknown
+            };
             match message.and_then(|m| m.get("content")) {
                 Some(Value::String(text)) => {
                     let mut draft = make(
@@ -1019,9 +1041,7 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
                         text.clone(),
                     );
                     draft.role = Some(role);
-                    // A plain `type:user` record carries no positive human-provenance field:
-                    // absence of injection flags is not evidence of a human author.
-                    draft.origin = Origin::Unknown;
+                    draft.origin = origin;
                     out.push(draft);
                 }
                 Some(Value::Array(items)) => {
@@ -1035,7 +1055,7 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
                             role,
                             index,
                             item_object,
-                            Origin::Unknown,
+                            origin,
                         ) {
                             out.push(draft);
                         }
@@ -1446,6 +1466,69 @@ mod tests {
             !events[0].is_private(),
             "unknown origin stays visible in messages"
         );
+    }
+
+    fn claude_user_origin(origin: Option<Value>, content: Value) -> Vec<QEvent> {
+        let mut normalizer = Normalizer::new(Provider::ClaudeCode, "c".to_string());
+        let mut row = serde_json::json!({
+            "type": "user", "uuid": "u", "sessionId": "c",
+            "timestamp": "2026-10-01T00:00:00Z",
+            "message": {"role": "user", "content": content}
+        });
+        if let Some(origin) = origin {
+            row["origin"] = origin;
+        }
+        let bytes = serde_json::to_vec(&row).unwrap();
+        normalizer.normalize(span(1), &bytes, "src")
+    }
+
+    #[test]
+    fn claude_origin_kind_human_is_human() {
+        let events = claude_user_origin(
+            Some(serde_json::json!({"kind": "human"})),
+            Value::String("typed prompt".into()),
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, Kind::User);
+        assert_eq!(events[0].origin, Origin::Human);
+    }
+
+    #[test]
+    fn claude_origin_kind_continuation_and_notification_are_framework() {
+        for kind in ["auto-continuation", "task-notification"] {
+            let events = claude_user_origin(
+                Some(serde_json::json!({"kind": kind})),
+                Value::String("injected by the harness".into()),
+            );
+            assert_eq!(events.len(), 1, "{kind}");
+            // Only the provenance label changes; the message stays visible.
+            assert_eq!(events[0].kind, Kind::User, "{kind}");
+            assert_eq!(events[0].origin, Origin::Framework, "{kind}");
+            assert!(!events[0].is_private(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn claude_unknown_origin_kind_stays_unknown() {
+        for origin in [
+            serde_json::json!({"kind": "zz-future"}),
+            serde_json::json!({"kind": 7}),
+            serde_json::json!("human"),
+        ] {
+            let events = claude_user_origin(Some(origin.clone()), Value::String("x".into()));
+            assert_eq!(events[0].origin, Origin::Unknown, "{origin}");
+        }
+    }
+
+    #[test]
+    fn claude_origin_kind_applies_to_array_content() {
+        let events = claude_user_origin(
+            Some(serde_json::json!({"kind": "human"})),
+            serde_json::json!([{"type": "text", "text": "typed in blocks"}]),
+        );
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, Kind::User);
+        assert_eq!(events[0].origin, Origin::Human);
     }
 
     #[test]
