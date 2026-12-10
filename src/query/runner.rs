@@ -977,6 +977,10 @@ fn run_query(
                     .iter()
                     .filter(|e| e.kind == Kind::Unknown || e.kind == Kind::ParseError)
                     .count() as u64;
+                stats.excluded_known_type += events
+                    .iter()
+                    .filter(|e| e.kind == Kind::KnownMetadata)
+                    .count() as u64;
                 stats.framework_excluded += events
                     .iter()
                     .filter(|e| {
@@ -1307,6 +1311,8 @@ struct ScanStats {
     scanned_events: u64,
     empty_records: u64,
     unknown_events: u64,
+    /// Known non-conversation records (`Kind::KnownMetadata`), never rendered.
+    excluded_known_type: u64,
     unknown_samples: Vec<RecordSpan>,
     time_unknown: u64,
     excluded_time: u64,
@@ -1720,6 +1726,7 @@ fn render(
             },
             "skipped_records": 0,
             "framework_excluded": {"events": stats.framework_excluded},
+            "excluded_known_type": {"events": stats.excluded_known_type},
             "time_unknown": {"events": stats.time_unknown},
             "excluded_time": {"events": stats.excluded_time},
             "excluded_role": {"events": stats.excluded_role},

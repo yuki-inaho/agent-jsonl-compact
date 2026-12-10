@@ -360,6 +360,63 @@ fn d2_queued_command_prompt_is_one_human_user_event() {
     }
 }
 
+#[test]
+fn d5_known_claude_types_are_excluded_not_unknown() {
+    let sandbox = Sandbox::new();
+    let mut body = line(&claude_user(
+        "k",
+        "u1",
+        "plain question",
+        "2026-10-01T00:00:00Z",
+    ));
+    for row in [
+        json!({"type": "mode", "sessionId": "k", "mode": "default"}),
+        json!({"type": "api-request-blob", "sessionId": "k", "timestamp": "2026-10-01T00:00:01Z"}),
+        json!({"type": "attachment", "sessionId": "k", "timestamp": "2026-10-01T00:00:02Z",
+            "attachment": {"type": "hook_success", "content": "hook ran"}}),
+        json!({"type": "zz-new-type", "sessionId": "k", "timestamp": "2026-10-01T00:00:03Z"}),
+    ] {
+        body.push_str(&line(&row));
+    }
+    let input = sandbox.write("known.jsonl", &body);
+    for scope in ["messages", "all"] {
+        let out = ok(
+            &sandbox,
+            &[
+                "view",
+                "-i",
+                input.to_str().unwrap(),
+                "--scope",
+                scope,
+                "--output",
+                "jsonl",
+            ],
+        );
+        let meta = out.metadata();
+        assert_eq!(
+            count_field(&meta, &["counts", "unknown"], "events"),
+            1,
+            "{meta:#?}"
+        );
+        assert_eq!(
+            count_field(&meta, &["counts", "excluded_known_type"], "events"),
+            3,
+            "{meta:#?}"
+        );
+        let kinds: Vec<String> = out
+            .events()
+            .iter()
+            .map(|e| e["kind"].as_str().unwrap_or("").to_string())
+            .collect();
+        let expected: &[&str] = if scope == "all" {
+            &["user", "unknown"]
+        } else {
+            &["user"]
+        };
+        assert_eq!(kinds, expected, "{scope}: {out:#?}");
+    }
+}
+
 // A02 -----------------------------------------------------------------------
 
 #[test]

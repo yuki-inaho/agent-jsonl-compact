@@ -1077,13 +1077,45 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
             }
         }
         _ => {
-            let mut draft = make(0, Kind::Unknown, String::new());
+            // `attachment` here is never `queued_command` (handled above).
+            let kind = if record_type == "attachment"
+                || CLAUDE_KNOWN_METADATA_TYPES.contains(&record_type)
+            {
+                Kind::KnownMetadata
+            } else {
+                Kind::Unknown
+            };
+            let mut draft = make(0, kind, String::new());
             draft.source_kind = format!("claude/{record_type}");
             out.push(draft);
         }
     }
     out
 }
+
+/// Claude Code record types that carry UI state or request metadata, not conversation
+/// (observed in Claude Code 2.1.x transcripts). A type not listed here stays `Unknown`.
+const CLAUDE_KNOWN_METADATA_TYPES: &[&str] = &[
+    "mode",
+    "permission-mode",
+    "session-owner",
+    "atis-latch",
+    "api-request",
+    "api-request-route",
+    "api-request-blob",
+    "api-request-shape",
+    "data-flow-records",
+    "last-prompt",
+    "ai-title",
+    "agent-name",
+    "queue-operation",
+    "system",
+    "file-history-snapshot",
+    "file-history-delta",
+    "tools-used",
+    "derived-from",
+    "cost-state",
+];
 
 /// The `attachment` object of a Claude Code `queued_command` record, if this is one.
 fn claude_queued_command(object: &Map<String, Value>) -> Option<&Map<String, Value>> {

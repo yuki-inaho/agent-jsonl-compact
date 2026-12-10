@@ -65,6 +65,9 @@ pub enum Kind {
     Compaction,
     /// Framework/system/developer injection that is excluded from `messages` by default.
     Injected,
+    /// A provider record type known to carry no conversation (UI state, request metadata).
+    /// Counted separately from `Unknown` and never rendered.
+    KnownMetadata,
     Unknown,
     ParseError,
 }
@@ -79,6 +82,7 @@ impl Kind {
             Kind::Reasoning => "reasoning",
             Kind::Compaction => "compaction",
             Kind::Injected => "injected",
+            Kind::KnownMetadata => "known_metadata",
             Kind::Unknown => "unknown",
             Kind::ParseError => "parse_error",
         }
@@ -94,7 +98,10 @@ impl Kind {
 
     /// Hard scope: excluded from both `messages` and `all` even as context.
     pub fn is_private(self) -> bool {
-        matches!(self, Kind::Reasoning | Kind::Compaction | Kind::Injected)
+        matches!(
+            self,
+            Kind::Reasoning | Kind::Compaction | Kind::Injected | Kind::KnownMetadata
+        )
     }
 }
 
