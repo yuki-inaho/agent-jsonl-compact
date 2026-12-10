@@ -66,8 +66,28 @@ pub struct Base64Stripper {
     conflict: bool,
 }
 
+/// Base64 alphabet (standard and URL-safe, with padding). `"` and `\` are not in it.
+const BASE64: [bool; 256] = {
+    let mut table = [false; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let b = byte as u8;
+        table[byte] = b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_');
+        byte += 1;
+    }
+    table
+};
+
 fn is_base64(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'-' | b'_')
+    BASE64[byte as usize]
+}
+
+/// Length of the leading run of base64 bytes.
+fn base64_run(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|b| !is_base64(*b))
+        .unwrap_or(bytes.len())
 }
 
 impl Base64Stripper {
@@ -324,12 +344,15 @@ impl Base64Stripper {
             self.dropped += 1;
             return 1;
         }
-        let n = rest
-            .iter()
-            .position(|b| *b == b'"' || *b == b'\\')
-            .unwrap_or(rest.len());
-        if !rest[..n].iter().all(|b| is_base64(*b)) {
+        // One pass: skip base64 runs; any other byte than `"` / `\` is a conflict.
+        let mut n = 0;
+        loop {
+            n += base64_run(&rest[n..]);
+            if n == rest.len() || rest[n] == b'"' || rest[n] == b'\\' {
+                break;
+            }
             self.conflict = true;
+            n += 1;
         }
         self.dropped += n as u64;
         if n == rest.len() {
