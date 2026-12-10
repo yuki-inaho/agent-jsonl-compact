@@ -1,8 +1,8 @@
 use crate::cli::SessionFormat;
 use crate::util::{
-    clone_or_null, command_from_args, event, function_output_text, json_truthy, map_get,
-    number_usize, object_field, parse_arguments_field, string, text_from, value_as_optional_string,
-    value_as_string, Event, JsonObject,
+    claude_origin_kind, clone_or_null, command_from_args, event, function_output_text, json_truthy,
+    map_get, number_usize, object_field, parse_arguments_field, string, text_from,
+    value_as_optional_string, value_as_string, Event, JsonObject,
 };
 use serde_json::Value;
 
@@ -385,11 +385,45 @@ fn classify_claude(object: &JsonObject) -> Vec<Event> {
         "user" => classify_claude_user(object, ts, sidechain),
         "assistant" => classify_claude_assistant(object, ts, sidechain),
         "summary" => classify_claude_summary(object, ts),
-        _ => vec![event([
+        "attachment" => classify_claude_attachment(object, ts, sidechain),
+        _ => vec![claude_cc_meta(object, ts)],
+    }
+}
+
+fn claude_cc_meta(object: &JsonObject, ts: Value) -> Event {
+    event([
+        ("ts", ts),
+        ("kind", string("cc_meta")),
+        ("cc_type", clone_or_null(object.get("type"))),
+    ])
+}
+
+/// A prompt queued while a turn runs survives only as a `queued_command` attachment when the
+/// turn absorbs it. Keep it in the existing user / injected shapes; other attachments and
+/// queued commands without recognised provenance stay opaque `cc_meta` as before.
+fn classify_claude_attachment(object: &JsonObject, ts: Value, sidechain: bool) -> Vec<Event> {
+    let queued = object
+        .get("attachment")
+        .and_then(Value::as_object)
+        .filter(|a| a.get("type").and_then(Value::as_str) == Some("queued_command"));
+    let Some(attachment) = queued else {
+        return vec![claude_cc_meta(object, ts)];
+    };
+    let text = text_from(attachment.get("prompt"));
+    match claude_origin_kind(attachment.get("origin")) {
+        Some("human") => vec![event([
             ("ts", ts),
-            ("kind", string("cc_meta")),
-            ("cc_type", clone_or_null(object.get("type"))),
+            ("kind", string("user")),
+            ("text", string(text)),
+            ("sidechain", Value::Bool(sidechain)),
         ])],
+        Some(_) => vec![event([
+            ("ts", ts),
+            ("kind", string("injected")),
+            ("origin", string("framework")),
+            ("text", string(text)),
+        ])],
+        None => vec![claude_cc_meta(object, ts)],
     }
 }
 
@@ -548,6 +582,56 @@ fn claude_tool_cmd(name: Option<&str>, input: Option<&Value>) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn claude_queued(attachment: Value) -> Vec<Event> {
+        let row = serde_json::json!({
+            "type": "attachment", "uuid": "a", "sessionId": "c",
+            "timestamp": "2026-10-01T00:00:00Z", "attachment": attachment
+        });
+        classify(row.as_object().unwrap(), SessionFormat::ClaudeCode)
+    }
+
+    fn kind(event: &Event) -> Option<&str> {
+        event.get("kind").and_then(Value::as_str)
+    }
+
+    #[test]
+    fn claude_queued_command_extracts_user_and_injected() {
+        let typed = claude_queued(serde_json::json!({
+            "type": "queued_command", "commandMode": "prompt",
+            "origin": {"kind": "human"}, "prompt": "calibrate per field"
+        }));
+        assert_eq!(typed.len(), 1);
+        assert_eq!(kind(&typed[0]), Some("user"));
+        assert_eq!(
+            typed[0].get("text").and_then(Value::as_str),
+            Some("calibrate per field")
+        );
+
+        let notice = claude_queued(serde_json::json!({
+            "type": "queued_command", "commandMode": "task-notification",
+            "origin": {"kind": "task-notification"}, "prompt": "background task finished"
+        }));
+        assert_eq!(notice.len(), 1);
+        assert_eq!(kind(&notice[0]), Some("injected"));
+        assert_eq!(
+            notice[0].get("origin").and_then(Value::as_str),
+            Some("framework")
+        );
+        assert_eq!(
+            notice[0].get("text").and_then(Value::as_str),
+            Some("background task finished")
+        );
+
+        // Without a recognised origin the record stays opaque metadata, as before.
+        let unknown = claude_queued(serde_json::json!({
+            "type": "queued_command", "commandMode": "prompt", "prompt": "no origin"
+        }));
+        assert_eq!(kind(&unknown[0]), Some("cc_meta"));
+
+        let other = claude_queued(serde_json::json!({"type": "hook_success"}));
+        assert_eq!(kind(&other[0]), Some("cc_meta"));
+    }
 
     #[test]
     fn every_format_normalizes_reader_parse_errors_identically() {

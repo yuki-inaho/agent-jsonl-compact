@@ -12,7 +12,9 @@ use crate::query::model::{
     parse_rfc3339_ms, Kind, Origin, Provider, QEvent, RecordFlavor, Role, SourceRef, ToolObserved,
 };
 use crate::query::reader::RecordSpan;
-use crate::util::{function_output_text, json_text, text_from, value_as_string};
+use crate::util::{
+    claude_origin_kind, function_output_text, json_text, text_from, value_as_string,
+};
 use serde_json::{Map, Value};
 use std::collections::VecDeque;
 
@@ -865,18 +867,12 @@ fn codex_drafts(object: &Map<String, Value>) -> Vec<Draft> {
 /// meta-marked one). Tool blocks keep their kind in both cases: dropping a `tool_result` block
 /// because the row was framework-injected would make `--with-pair` report a result that exists
 /// as missing.
-/// Provenance from a Claude Code `origin` object (`{"kind": ...}`), as written on user rows
-/// and on `queued_command` attachments. Unrecognised or missing values stay `Unknown`; the
-/// turn-wide `turnOrigin` / `promptSource` fields are deliberately not used.
+/// Viewer provenance for a Claude Code `origin` object; see [`claude_origin_kind`].
 fn claude_origin(origin: Option<&Value>) -> Origin {
-    match origin
-        .and_then(Value::as_object)
-        .and_then(|o| o.get("kind"))
-        .and_then(Value::as_str)
-    {
+    match claude_origin_kind(origin) {
         Some("human") => Origin::Human,
-        Some("auto-continuation" | "task-notification") => Origin::Framework,
-        _ => Origin::Unknown,
+        Some(_) => Origin::Framework,
+        None => Origin::Unknown,
     }
 }
 
@@ -1018,6 +1014,18 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
         return vec![draft];
     }
 
+    if record_type == "attachment" {
+        if let Some(attachment) = claude_queued_command(object) {
+            // A prompt sent while a turn is running is kept only here when the turn absorbs
+            // it; the paired `queue-operation` rows stay UI-only so the text is not doubled.
+            let mut draft = make(0, Kind::User, text_from(attachment.get("prompt")));
+            draft.source_kind = "claude/attachment/queued_command".to_string();
+            draft.role = Some(Role::User);
+            draft.origin = claude_origin(attachment.get("origin"));
+            return vec![draft];
+        }
+    }
+
     match record_type {
         "user" | "assistant" => {
             let role = if record_type == "user" {
@@ -1075,6 +1083,14 @@ fn claude_drafts(object: &Map<String, Value>) -> Vec<Draft> {
         }
     }
     out
+}
+
+/// The `attachment` object of a Claude Code `queued_command` record, if this is one.
+fn claude_queued_command(object: &Map<String, Value>) -> Option<&Map<String, Value>> {
+    object
+        .get("attachment")
+        .and_then(Value::as_object)
+        .filter(|a| a.get("type").and_then(Value::as_str) == Some("queued_command"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1523,6 +1539,42 @@ mod tests {
         assert_eq!(events[0].kind, Kind::User);
         assert_eq!(events[0].origin, Origin::Framework);
         assert!(!events[0].is_private());
+    }
+
+    fn claude_queued(attachment: Value) -> Vec<QEvent> {
+        let mut normalizer = Normalizer::new(Provider::ClaudeCode, "c".to_string());
+        let row = serde_json::json!({
+            "type": "attachment", "uuid": "a", "sessionId": "c",
+            "timestamp": "2026-10-01T00:00:00Z", "attachment": attachment
+        });
+        let bytes = serde_json::to_vec(&row).unwrap();
+        normalizer.normalize(span(1), &bytes, "src")
+    }
+
+    #[test]
+    fn claude_queued_command_array_prompt_and_notification_origin() {
+        let typed = claude_queued(serde_json::json!({
+            "type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"},
+            "prompt": [
+                {"type": "text", "text": "see this screenshot"},
+                {"type": "image", "source": {"type": "base64", "data": "AAAA"}}
+            ]
+        }));
+        assert_eq!(typed.len(), 1);
+        assert_eq!(typed[0].kind, Kind::User);
+        assert_eq!(typed[0].role, Some(Role::User));
+        assert_eq!(typed[0].origin, Origin::Human);
+        assert!(typed[0].text.contains("see this screenshot"));
+        assert!(!typed[0].text.contains("AAAA"), "image data is not text");
+
+        let notice = claude_queued(serde_json::json!({
+            "type": "queued_command", "commandMode": "task-notification",
+            "origin": {"kind": "task-notification"}, "prompt": "background task finished"
+        }));
+        assert_eq!(notice.len(), 1);
+        assert_eq!(notice[0].kind, Kind::User);
+        assert_eq!(notice[0].origin, Origin::Framework);
+        assert_eq!(notice[0].text, "background task finished");
     }
 
     #[test]

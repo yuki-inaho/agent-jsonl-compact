@@ -286,6 +286,80 @@ fn d4_sessions_reads_claude_cwd_after_session_id_only_first_row() {
     assert_eq!(sessions[0]["cwd"].as_str(), Some("/repoC"));
 }
 
+/// A prompt typed while Claude Code is still working leaves three rows: an `enqueue`, a
+/// `remove` absorbed into the running turn, and a `queued_command` attachment.
+fn claude_mid_turn_prompt_rows(session: &str, text: &str) -> Vec<Value> {
+    vec![
+        json!({"type": "queue-operation", "operation": "enqueue", "sessionId": session,
+            "timestamp": "2026-10-01T00:00:02Z", "content": text}),
+        json!({"type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn",
+            "sessionId": session, "timestamp": "2026-10-01T00:00:03Z", "content": text}),
+        json!({"type": "attachment", "uuid": "att-1", "sessionId": session,
+            "timestamp": "2026-10-01T00:00:04Z", "cwd": "/work/repo",
+            "attachment": {"type": "queued_command", "prompt": text, "commandMode": "prompt",
+                "origin": {"kind": "human"}, "timestamp": "2026-10-01T00:00:04Z"}}),
+    ]
+}
+
+#[test]
+fn d2_queued_command_prompt_is_one_human_user_event() {
+    let sandbox = Sandbox::new();
+    let mut body = String::new();
+    body.push_str(&line(&claude_user(
+        "q",
+        "u1",
+        "start the task",
+        "2026-10-01T00:00:00Z",
+    )));
+    body.push_str(&line(&claude_assistant_text(
+        "q",
+        "a1",
+        "working on it",
+        "2026-10-01T00:00:01Z",
+    )));
+    let rows = claude_mid_turn_prompt_rows("q", "also calibrate MIDTURNWORD per field");
+    for row in &rows {
+        body.push_str(&line(row));
+    }
+    body.push_str(&line(&claude_assistant_text(
+        "q",
+        "a2",
+        "done",
+        "2026-10-01T00:00:05Z",
+    )));
+    let input = sandbox.write("midturn.jsonl", &body);
+
+    for scope in ["messages", "all"] {
+        let out = ok(
+            &sandbox,
+            &[
+                "search",
+                "-i",
+                input.to_str().unwrap(),
+                "--role",
+                "user",
+                "--scope",
+                scope,
+                "--query",
+                "MIDTURNWORD",
+                "--output",
+                "jsonl",
+            ],
+        );
+        let events = out.events();
+        assert_eq!(events.len(), 1, "{scope}: {out:#?}");
+        // Line 5 is the attachment; the queue-operation rows (3, 4) must not duplicate it.
+        assert_eq!(raw_line(&events[0]), 5, "{scope}");
+        assert_eq!(ev_kind(&events[0]), "user", "{scope}");
+        assert_eq!(
+            events[0]["message_origin"].as_str(),
+            Some("human"),
+            "{scope}"
+        );
+        assert_eq!(ev_text(&events[0]), "also calibrate MIDTURNWORD per field");
+    }
+}
+
 // A02 -----------------------------------------------------------------------
 
 #[test]
