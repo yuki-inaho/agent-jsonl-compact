@@ -212,16 +212,17 @@ agent-jsonl-compact install-skills --codex-only   # または --claude-only
 既存ファイルは保持する。確認して置き換える場合だけ `--force` を指定する。
 symlinkで登録したスキルは上書きしない。
 
-## 既知の制約（2026-11-12、2026-12-10 追記）
+## 既知の制約（2026-12-10 時点）
 
-- ローカルの `agent-jsonl-compact 0.5.1` は OpenCode v2 export の `search` が
-  `status=partial selected=0` を返し、本文に存在する語（例: `60300152`）を検出できない。
-  `view` も先頭付近だけを返すことがある。この場合は export JSON を Python で読み、
-  `messages[*].text` と `content[*].text` を抽出するフォールバックを使う。
+以下は `0.5.1` 以前のバイナリ（公開タグと、2026-12-10 より前の開発ビルド）で起きる。
+2026-12-10 以降のビルドで修正済みだが、未リリース。
+`--help` に `--skip-uninspected` があり、メタデータに `counts.base64_omitted` があれば修正後の版。
+
+- 画像などのbase64を含む行やOpenCode v2 exportの要素が `--max-record-bytes` を超え、そこで走査が止まる。
+  `search` が `status=partial` で本文にある語を検出できず、`view` も先頭付近だけを返す。
+  古い版しか使えない場合は `retry_cursor` で上限を上げて読み直す。v2 exportは、export JSONを
+  Pythonで読んで `messages[*].text` と `content[*].text` を抽出してもよい。
   抽出結果は `temp/` に置き、生ログを共有しない。
-- `0.5.1` 以前のバイナリでは、Claude Code 2.1.3xx の記録で次が起きる（2026-12-10 に修正、未リリース）。
-  `--skip-uninspected` が無く1 MiB超の行で検索が止まる。ターン中に送った発言（`queued_command`）が出ない。
+- Claude Code 2.1.3xx の記録で次が起きる。ターン中に送った発言（`queued_command`）が出ない。
   `message_origin` が常に `unknown`。`sessions --cwd` がClaude Codeのセッションを見つけない。
   画面の状態などの既知の記録が `counts.unknown` に数えられ、`--scope all` に空のイベントとして出る。
-  `--help` に `--skip-uninspected` があるかで新しい版かを確認する。base64の本体を外すのはさらに後の版で、
-  メタデータに `counts.base64_omitted` があれば対応している。
