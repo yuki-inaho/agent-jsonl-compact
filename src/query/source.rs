@@ -206,23 +206,25 @@ pub fn discover_meta(
                                 None
                             }
                         }
-                        crate::query::model::Provider::ClaudeCode => {
-                            if meta.cwd.is_none() {
-                                meta.cwd = object
-                                    .get("cwd")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_string);
-                            }
-                            object
-                                .get("sessionId")
-                                .and_then(Value::as_str)
-                                .map(str::to_string)
-                        }
+                        crate::query::model::Provider::ClaudeCode => object
+                            .get("sessionId")
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
                         crate::query::model::Provider::OpenCode => object
                             .get("sessionID")
                             .and_then(Value::as_str)
                             .map(str::to_string),
                     };
+                }
+                // Claude Code writes `sessionId` on leading UI rows (`mode`, `permission-mode`)
+                // that have no `cwd`, so the cwd must not depend on when the id was found.
+                if matches!(provider, crate::query::model::Provider::ClaudeCode)
+                    && meta.cwd.is_none()
+                {
+                    meta.cwd = object
+                        .get("cwd")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                 }
                 if meta.title.is_none() {
                     let title = object

@@ -242,6 +242,50 @@ fn a01_sessions_default_roots_resolve_under_isolated_home() {
     assert!(out.stdout.contains("home-session"));
 }
 
+#[test]
+fn d4_sessions_reads_claude_cwd_after_session_id_only_first_row() {
+    let sandbox = Sandbox::new();
+    let (_, claude_root) = roots(&sandbox);
+    let project = Path::new(&claude_root).join("-repoC");
+    fs::create_dir_all(&project).unwrap();
+    // Current Claude Code transcripts open with UI rows that carry `sessionId` but no `cwd`;
+    // the first `cwd` appears on a later message row.
+    let mut body = String::new();
+    body.push_str(&line(
+        &json!({"type": "mode", "mode": "default", "sessionId": "claude-c"}),
+    ));
+    body.push_str(&line(&json!({
+        "type": "permission-mode", "permissionMode": "default", "sessionId": "claude-c"
+    })));
+    let mut user = claude_user("claude-c", "u1", "question", "2026-10-01T00:00:01Z");
+    user["cwd"] = json!("/repoC");
+    body.push_str(&line(&user));
+    fs::write(project.join("claude-c.jsonl"), body).unwrap();
+
+    let out = ok(
+        &sandbox,
+        &[
+            "sessions",
+            "--root",
+            &claude_root,
+            "--provider",
+            "claude_code",
+            "--cwd",
+            "/repoC",
+            "--output",
+            "jsonl",
+        ],
+    );
+    let sessions: Vec<Value> = out
+        .jsonl()
+        .into_iter()
+        .filter(|row| row.get("record_type").and_then(Value::as_str) == Some("session"))
+        .collect();
+    assert_eq!(sessions.len(), 1, "{out:#?}");
+    assert_eq!(sessions[0]["session_id"].as_str(), Some("claude-c"));
+    assert_eq!(sessions[0]["cwd"].as_str(), Some("/repoC"));
+}
+
 // A02 -----------------------------------------------------------------------
 
 #[test]
